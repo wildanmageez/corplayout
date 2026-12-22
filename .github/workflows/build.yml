@@ -1,0 +1,24 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  dll:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: resolume/ffgl
+          path: ffgl
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          Copy-Item CorpLayout.cpp ffgl/source/plugins/AddSubtract/AddSubtract.cpp -Force
+          Copy-Item CorpLayout.h ffgl/source/plugins/AddSubtract/CorpLayout.h
+          msbuild ffgl/build/windows/FFGLPlugins.sln /t:AddSubtract /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          $dll = Get-ChildItem ffgl -Recurse -Filter AddSubtract.dll | Select-Object -First 1
+          Copy-Item $dll.FullName CorpLayout.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CorpLayout
+          path: CorpLayout.dll

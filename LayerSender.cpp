@@ -60,9 +60,9 @@ public:
 		SetParamRange( FADE_TIME, 0.0f, 10.0f );
 		SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
 
-		SetParamDisplayName( AREA, "Bagian", true );
-		SetParamDisplayName( HIDE, "Sembunyikan", true );
-		SetParamDisplayName( FADE_TIME, "Transisi (s)", true );
+		SetParamDisplayName( AREA, "Bagian", false );
+		SetParamDisplayName( HIDE, "Sembunyikan", false );
+		SetParamDisplayName( FADE_TIME, "Transisi (s)", false );
 	}
 
 	FFResult InitGL( const FFGLViewportStruct* vp ) override
@@ -236,7 +236,7 @@ private:
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< LayerSender >,
 	"CL03", "Corp Kirim Layer",
-	2, 1, 1, 1,
+	2, 1, 1, 2,
 	FF_EFFECT,
 	"Kirim layer ini ke kotak di Corp Layout. Built by WMGZ",
 	"Corp Layout" );

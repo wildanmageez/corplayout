@@ -2,6 +2,7 @@
 #include <FFGLSDK.h>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "Inputs.h"
@@ -64,6 +65,8 @@ private:
 		unsigned int reports = 0;
 		std::chrono::steady_clock::time_point lastReport, lastSeek;
 	};
+	//Resolume bisa mengganti parameter dari thread lain saat gambar sedang dirender
+	std::mutex filesMutex;
 	FileSlot files[ 3 ];
 	std::unique_ptr< SpoutInput > spouts[ SLOTS ];
 	std::vector< float > values;

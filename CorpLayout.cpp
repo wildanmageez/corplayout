@@ -48,7 +48,7 @@ static const char* const roleNames[] = { "Cam A", "Presentasi", "Cam B" };
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< CorpLayout >,
 	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "Corp Layout Src" : "Corp Layout",
-	2, 1, 1, 5,
+	2, 1, 1, 6,
 	IS_SOURCE ? FF_SOURCE : FF_EFFECT,
 	"Layout livecam dan presentasi untuk event. Built by WMGZ",
 	"Corp Layout" );
@@ -258,6 +258,7 @@ CorpLayout::CorpLayout() :
 		range( SATURATION, "Saturation", 1.0f, 0.0f, 2.0f );
 	}
 	//Nama asli harus unik karena dipakai untuk menyimpan komposisi. Yang tampil cukup yang pendek.
+	//Tanpa event, karena SDK meminta event tidak dikirim saat plugin baru dibuat.
 	static const char* const labels[ NUM_SETTINGS ] = {
 		"Sumber", "File", "Player", "Ulang", "Posisi", "Speed", "Auto Restart",
 		"Mode", "Zoom", "Geser X", "Geser Y", "Mirror",
@@ -265,14 +266,14 @@ CorpLayout::CorpLayout() :
 		"Opacity", "Brightness", "Contrast", "Saturation" };
 	for( int role = 0; role < 3; ++role )
 		for( int setting = 0; setting < NUM_SETTINGS; ++setting )
-			SetParamDisplayName( RoleParam( role, setting ), labels[ setting ], true );
-	SetParamDisplayName( SPEED, "Speed Layout", true );
-	SetParamDisplayName( FRONT, "Paling Depan", true );
-	SetParamDisplayName( KEEP_OPEN, "Kamera Siap", true );
-	SetParamDisplayName( INTRO, "Jenis", true );
-	SetParamDisplayName( INTRO_TIME, "Durasi (s)", true );
-	SetParamDisplayName( INTRO_DELAY, "Jeda (s)", true );
-	SetParamDisplayName( INTRO_REPLAY, "Tes", true );
+			SetParamDisplayName( RoleParam( role, setting ), labels[ setting ], false );
+	SetParamDisplayName( SPEED, "Speed Layout", false );
+	SetParamDisplayName( FRONT, "Paling Depan", false );
+	SetParamDisplayName( KEEP_OPEN, "Kamera Siap", false );
+	SetParamDisplayName( INTRO, "Jenis", false );
+	SetParamDisplayName( INTRO_TIME, "Durasi (s)", false );
+	SetParamDisplayName( INTRO_DELAY, "Jeda (s)", false );
+	SetParamDisplayName( INTRO_REPLAY, "Tes", false );
 
 	//harus sama dengan Auto Size di Resolume; video dianggap 16:9
 	if( !IS_SOURCE )
@@ -745,6 +746,9 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	{
 		const int source = Option( RoleParam( role, SOURCE ), NUM_SOURCES );
 		const char* status = "Sumber";
+		std::unique_lock< std::mutex > lock( filesMutex, std::defer_lock );
+		if( source == SOURCE_FILE )
+			lock.lock();
 		aspect[ role ] = video;
 		if( source < SOURCE_CAMERA )
 			kind[ role ] = source == SOURCE_CLIP && clip ? 1 : 0;
@@ -857,6 +861,7 @@ FFResult CorpLayout::SetFloatParameter( unsigned int index, float value )
 {
 	if( index >= NUM_PARAMS )
 		return FF_FAIL;
+	std::lock_guard< std::mutex > lock( filesMutex );
 	if( index == INTRO_REPLAY && value > 0.5f && values[ index ] <= 0.5f )
 		replay = true;
 	for( int role = 0; role < 3; ++role )
@@ -882,6 +887,7 @@ FFResult CorpLayout::SetFloatParameter( unsigned int index, float value )
 
 FFResult CorpLayout::SetTextParameter( unsigned int index, const char* value )
 {
+	std::lock_guard< std::mutex > lock( filesMutex );
 	for( int role = 0; role < 3; ++role )
 	{
 		if( index != RoleParam( role, FILE_PATH ) )
@@ -902,6 +908,7 @@ FFResult CorpLayout::SetTextParameter( unsigned int index, const char* value )
 
 char* CorpLayout::GetTextParameter( unsigned int index )
 {
+	std::lock_guard< std::mutex > lock( filesMutex );
 	for( int role = 0; role < 3; ++role )
 		if( index == RoleParam( role, FILE_PATH ) )
 		{

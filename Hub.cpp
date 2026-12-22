@@ -7,7 +7,7 @@
 #include <atomic>
 #include <thread>
 
-#define HUB_VERSION "3"
+#define HUB_VERSION "4"
 
 bool PinModule()
 {
@@ -120,7 +120,39 @@ public:
 		return best != nullptr;
 	}
 
+	void PutLayer( const void* owner, int slot, const LayerImage& image ) override
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		for( Layer& layer : layers )
+			if( layer.owner == owner )
+				layer = Layer();
+		layers[ slot ] = { owner, Clock::now(), image };
+	}
+
+	void RemoveLayer( const void* owner ) override
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		for( Layer& layer : layers )
+			if( layer.owner == owner )
+				layer = Layer();
+	}
+
+	bool GetLayer( int slot, LayerImage& image ) override
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		if( !layers[ slot ].owner || Clock::now() - layers[ slot ].time > std::chrono::milliseconds( 500 ) )
+			return false;
+		image = layers[ slot ].image;
+		return true;
+	}
+
 private:
+	struct Layer
+	{
+		const void* owner = nullptr;
+		Clock::time_point time;
+		LayerImage image;
+	};
 	struct Layout
 	{
 		const void* owner = nullptr;
@@ -206,6 +238,7 @@ private:
 	LiveInput* cameras[ SLOTS ];
 	LiveInput* ndi[ SLOTS ];
 	Layout layouts[ 2 ];
+	Layer layers[ SLOTS ];
 };
 
 //DLL pertama yang dimuat membuat hub dan membagikan alamatnya ke DLL satunya.

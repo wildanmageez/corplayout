@@ -1,6 +1,7 @@
 #include "CorpLayout.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 using namespace ffglex;
 
 //Dibangun dua kali: CorpLayout.dll (efek) dan CorpLayoutSource.dll (source, seukuran komposisi)
@@ -19,7 +20,9 @@ enum Param : FFUInt32
 //pengaturan yang ada di tiap sumber
 enum Setting
 {
-	SOURCE, MODE, ZOOM, MOVE_X, MOVE_Y, MIRROR,
+	SOURCE,
+	FILE_PATH, FILE_PLAY, FILE_LOOP, FILE_RESTART, FILE_POSITION, FILE_SPEED, FILE_FROM_START,
+	MODE, ZOOM, MOVE_X, MOVE_Y, MIRROR,
 	BOX_SCALE, BOX_WIDTH, BOX_HEIGHT, BOX_X, BOX_Y,
 	OPACITY, BRIGHTNESS, CONTRAST, SATURATION,
 	NUM_SETTINGS
@@ -31,7 +34,8 @@ static unsigned int RoleParam( int role, int setting ) { return FIRST_ROLE + rol
 enum Intro { INTRO_NONE, INTRO_FADE, INTRO_SIDES, INTRO_BOTTOM, INTRO_ZOOM, INTRO_CONTINUE, NUM_INTROS };
 
 //nilai pilihan sumber; jangan diubah urutannya karena tersimpan di komposisi
-enum Source { SOURCE_NONE, SOURCE_CLIP, SOURCE_CAMERA, SOURCE_SPOUT = SOURCE_CAMERA + SLOTS, SOURCE_NDI = SOURCE_SPOUT + SLOTS, NUM_SOURCES = SOURCE_NDI + SLOTS };
+enum Source { SOURCE_NONE, SOURCE_CLIP, SOURCE_CAMERA, SOURCE_SPOUT = SOURCE_CAMERA + SLOTS, SOURCE_NDI = SOURCE_SPOUT + SLOTS, SOURCE_LAYER = SOURCE_NDI + SLOTS, SOURCE_FILE = SOURCE_LAYER + SLOTS, NUM_SOURCES };
+//untuk sumber dari hub: kamera, Spout dan NDI
 static InputKind KindOf( int source ) { return source >= SOURCE_NDI ? INPUT_NDI : source >= SOURCE_SPOUT ? INPUT_SPOUT : INPUT_CAMERA; }
 static int SlotOf( int source ) { return ( source - SOURCE_CAMERA ) % SLOTS; }
 
@@ -40,7 +44,7 @@ static const char* const roleNames[] = { "Cam A", "Presentasi", "Cam B" };
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< CorpLayout >,
 	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "Corp Layout Src" : "Corp Layout",
-	2, 1, 1, 3,
+	2, 1, 1, 4,
 	IS_SOURCE ? FF_SOURCE : FF_EFFECT,
 	"Layout livecam dan presentasi untuk event",
 	"Corp Layout" );
@@ -60,7 +64,7 @@ void main()
 static const char convertCode[] = R"(#version 410 core
 uniform sampler2D Plane0, Plane1;
 uniform vec2 Visible;//ukuran gambar dalam piksel
-uniform int Format, BottomUp, FullRange, BT601;
+uniform int Format, BottomUp, FullRange, BT601, HasAlpha;
 in vec2 uv;
 out vec4 fragColor;
 void main()
@@ -69,7 +73,8 @@ void main()
 	ivec2 at = ivec2( pixel );
 	if( Format == 2 )
 	{
-		fragColor = vec4( texelFetch( Plane0, at, 0 ).rgb, 1.0 );
+		vec4 color = texelFetch( Plane0, at, 0 );
+		fragColor = vec4( color.rgb, HasAlpha == 1 ? color.a : 1.0 );
 		return;
 	}
 	vec3 yuv;
@@ -98,7 +103,7 @@ uniform vec4 BoxA, BoxP, BoxB;
 uniform vec3 Alpha;
 uniform float Radius, Border;
 uniform int HasClip;
-uniform ivec3 Kind;//0 warna, 1 clip, 2 kamera atau Spout, 3 tidak ada sinyal
+uniform ivec3 Kind;//0 warna, 1 clip, 2 gambar, 3 tidak ada sinyal, 4 gambar dengan transparansi
 uniform vec3 Aspect;
 uniform vec2 ClipSize;//bagian clip yang berisi gambar
 uniform ivec3 Mode;//0 penuh, 1 utuh, 2 tarik
@@ -121,7 +126,7 @@ vec4 drawBox( vec4 base, vec4 box, int role, sampler2D tex, vec3 placeholder )
 
 	int kind = Kind[ role ];
 	vec4 content = vec4( kind == 3 ? vec3( 0.06 ) : placeholder, 1.0 );
-	if( kind == 1 || kind == 2 )
+	if( kind == 1 || kind == 2 || kind == 4 )
 	{
 		vec4 view = View[ role ];
 		float ratio = halfSize.x / halfSize.y / Aspect[ role ];
@@ -141,10 +146,14 @@ vec4 drawBox( vec4 base, vec4 box, int role, sampler2D tex, vec3 placeholder )
 			content = texture( InputTexture, ( clamp( local * ClipSize, -limit, limit ) + 0.5 ) * MaxUV );
 		}
 		else
-			content = vec4( texture( tex, local + 0.5 ).rgb, 1.0 );
+		{
+			content = texture( tex, local + 0.5 );
+			if( kind == 2 )
+				content.a = 1.0;
+		}
 		//toleransi satu piksel supaya sumber 16:9 tidak bergaris hitam di tepi
 		if( any( greaterThan( abs( local ) - 0.5, 1.0 / ( halfSize * 2.0 ) ) ) )
-			content = vec4( 0.0, 0.0, 0.0, 1.0 );
+			content = vec4( 0.0, 0.0, 0.0, kind == 4 ? 0.0 : 1.0 );
 		else if( content.a > 0.0 )
 		{
 			vec3 rgb = content.rgb / content.a;
@@ -214,13 +223,27 @@ CorpLayout::CorpLayout() :
 			AddRange( RoleParam( role, setting ), prefix + name, value, min, max, group );
 		};
 		AddOption( RoleParam( role, SOURCE ), std::string( "Sumber " ) + group, std::vector< std::string >( IS_SOURCE ? NUM_SOURCES - 1 : NUM_SOURCES ), 0.0f, group );
+		SetFileParamInfo( RoleParam( role, FILE_PATH ), ( prefix + "File" ).c_str(),
+						  { "jpg", "jpeg", "png", "bmp", "tif", "tiff", "gif", "webp", "heic", "mp4", "mov", "m4v", "wmv", "avi", "mkv" }, "" );
+		SetParamGroup( RoleParam( role, FILE_PATH ), group );
+		auto toggle = [ & ]( int setting, const char* name, unsigned int type, bool value ) {
+			SetParamInfo( RoleParam( role, setting ), ( prefix + name ).c_str(), type, value );
+			SetParamGroup( RoleParam( role, setting ), group );
+			values[ RoleParam( role, setting ) ] = value ? 1.0f : 0.0f;
+		};
+		toggle( FILE_PLAY, "Video Play", FF_TYPE_BOOLEAN, true );
+		toggle( FILE_LOOP, "Video Loop", FF_TYPE_BOOLEAN, true );
+		toggle( FILE_RESTART, "Video Ulang dari Awal", FF_TYPE_EVENT, false );
+		range( FILE_POSITION, "Video Posisi", 0.0f, 0.0f, 1.0f );
+		range( FILE_SPEED, "Video Kecepatan", 1.0f, 0.25f, 2.0f );
+		toggle( FILE_FROM_START, "Video Mulai dari Awal saat Diklik", FF_TYPE_BOOLEAN, true );
+		ShowFileControls( role, false, false );
 		//kamera dipotong supaya penuh, slide presentasi jangan sampai terpotong
 		AddOption( RoleParam( role, MODE ), prefix + "Mode Gambar", { "Penuh (dipotong)", "Utuh", "Tarik" }, role == 1 ? 1.0f : 0.0f, group );
 		range( ZOOM, "Zoom Gambar", 1.0f, 0.2f, 3.0f );
 		range( MOVE_X, "Geser Gambar X", 0.0f, -1.0f, 1.0f );
 		range( MOVE_Y, "Geser Gambar Y", 0.0f, -1.0f, 1.0f );
-		SetParamInfo( RoleParam( role, MIRROR ), ( prefix + "Cermin" ).c_str(), FF_TYPE_BOOLEAN, false );
-		SetParamGroup( RoleParam( role, MIRROR ), group );
+		toggle( MIRROR, "Cermin", FF_TYPE_BOOLEAN, false );
 		range( BOX_SCALE, "Scale Kotak", 1.0f, 0.2f, 3.0f );
 		range( BOX_WIDTH, "Lebar Kotak", 1.0f, 0.2f, 3.0f );
 		range( BOX_HEIGHT, "Tinggi Kotak", 1.0f, 0.2f, 3.0f );
@@ -238,6 +261,20 @@ CorpLayout::CorpLayout() :
 	InputHub::Get().Touch();
 	InputHub::Get().WaitForNames();
 	UpdateSourceNames( false );
+}
+
+CorpLayout::~CorpLayout()
+{
+	for( FileSlot& file : files )
+		if( file.media )
+			file.media->Close();
+}
+
+//tombol video hanya tampil kalau sumbernya File
+void CorpLayout::ShowFileControls( int role, bool visible, bool raiseEvent )
+{
+	for( int setting = FILE_PATH; setting <= FILE_FROM_START; ++setting )
+		SetParamVisibility( RoleParam( role, setting ), visible, raiseEvent );
 }
 
 void CorpLayout::AddRange( unsigned int index, const std::string& name, float value, float min, float max, const char* group )
@@ -278,6 +315,10 @@ void CorpLayout::UpdateSourceNames( bool raiseEvent )
 			continue;
 		if( source < SOURCE_CAMERA )
 			names.push_back( source == SOURCE_NONE ? "Kosong (warna)" : "Clip Ini" );
+		else if( source == SOURCE_FILE )
+			names.push_back( "File Foto/Video" );
+		else if( source >= SOURCE_LAYER )
+			names.push_back( "Layer " + std::to_string( source - SOURCE_LAYER + 1 ) + " (Corp Kirim Layer)" );
 		else
 		{
 			const std::string slot = std::string( kinds[ KindOf( source ) ] ) + " " + std::to_string( SlotOf( source ) + 1 );
@@ -332,6 +373,7 @@ bool CorpLayout::UpdateLive( LiveInput& input, LiveTexture& target, GLuint hostF
 	if( target.rgba && target.serial == serial )
 		return true;
 	target.serial = serial;
+	target.alpha = frame->alpha;
 
 	//simpan state milik Resolume
 	GLint viewport[ 4 ], alignment, rowLength, unpackBuffer;
@@ -395,6 +437,7 @@ bool CorpLayout::UpdateLive( LiveInput& input, LiveTexture& target, GLuint hostF
 		convertShader.Set( "BottomUp", frame->bottomUp ? 1 : 0 );
 		convertShader.Set( "FullRange", frame->fullRange ? 1 : 0 );
 		convertShader.Set( "BT601", frame->bt601 ? 1 : 0 );
+		convertShader.Set( "HasAlpha", frame->alpha ? 1 : 0 );
 		quad.Draw();
 	}
 
@@ -413,24 +456,58 @@ bool CorpLayout::UpdateLive( LiveInput& input, LiveTexture& target, GLuint hostF
 CorpLayout::Picture CorpLayout::GetPicture( int source, GLuint hostFbo )
 {
 	InputHub& hub = InputHub::Get();
+	Picture picture;
+	if( source >= SOURCE_LAYER )
+	{
+		LayerImage image;
+		if( hub.GetLayer( source - SOURCE_LAYER, image ) )
+			picture = { image.texture, image.aspect, true };
+		return picture;
+	}
 	const InputKind kind = KindOf( source );
 	const int slot = SlotOf( source );
-	Picture picture;
 	if( kind == INPUT_SPOUT )
 	{
 		std::unique_ptr< SpoutInput >& spout = spouts[ slot ];
 		if( !spout )
 			spout.reset( new SpoutInput );
 		if( spout->Update( hub.Name( kind, slot ), hostFbo ) )
-			picture = { spout->Texture(), spout->Width(), spout->Height() };
+			picture = { spout->Texture(), (float)spout->Width() / spout->Height(), false };
 		return picture;
 	}
 	LiveInput& input = hub.Live( kind, slot );
 	LiveTexture& target = live[ kind ][ slot ];
 	input.Use( values[ KEEP_OPEN ] > 0.5f );
 	if( UpdateLive( input, target, hostFbo ) )
-		picture = { target.rgba, target.width, target.height };
+		picture = { target.rgba, (float)target.width / target.height, target.alpha };
 	return picture;
+}
+
+CorpLayout::Picture CorpLayout::GetFile( int role, GLuint hostFbo )
+{
+	Picture picture;
+	FileSlot& file = files[ role ];
+	if( file.path.empty() )
+		return picture;
+	if( !file.media )
+	{
+		file.media = MediaFile::Open( file.path );
+		file.texture.serial = 0;
+	}
+	else if( triggered && Get( role, FILE_FROM_START ) > 0.5f )
+		file.media->Seek( 0.0f );
+	file.media->Control( Get( role, FILE_PLAY ) > 0.5f, Get( role, FILE_LOOP ) > 0.5f, Get( role, FILE_SPEED ) );
+	if( UpdateLive( *file.media, file.texture, hostFbo ) )
+		picture = { file.texture.rgba, (float)file.texture.width / file.texture.height, file.texture.alpha };
+	return picture;
+}
+
+static std::string TimeText( double seconds )
+{
+	const int total = (int)seconds;
+	char text[ 32 ];
+	snprintf( text, sizeof( text ), "%02d:%02d", total / 60, total % 60 );
+	return text;
 }
 
 //Posisi tujuan tiap kotak dalam skala 0..1; alpha 0 = tidak ada di preset ini
@@ -523,7 +600,7 @@ LayoutState CorpLayout::Animate( float w, float h )
 	const float dt = std::chrono::duration< float >( now - lastFrame ).count();
 	lastFrame = now;
 	//clip yang tidak tampil tidak dirender, jadi jeda panjang = clip baru saja diklik
-	const bool triggered = firstFrame || dt > 0.5f;
+	triggered = firstFrame || dt > 0.5f;
 	firstFrame = false;
 	if( triggered || replay )
 	{
@@ -633,13 +710,19 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			kind[ role ] = source == SOURCE_CLIP && clip ? 1 : 0;
 		else
 		{
-			if( !fetched[ source ] )
+			if( source == SOURCE_FILE )
+				pictures[ source ] = GetFile( role, pGL->HostFBO );
+			else if( !fetched[ source ] )
 				pictures[ source ] = GetPicture( source, pGL->HostFBO );
 			fetched[ source ] = true;
 			picture[ role ] = pictures[ source ];
-			kind[ role ] = picture[ role ].texture ? 2 : 3;
+			kind[ role ] = !picture[ role ].texture ? 3 : picture[ role ].alpha ? 4 : 2;
 			if( picture[ role ].texture )
-				aspect[ role ] = (float)picture[ role ].width / picture[ role ].height;
+				aspect[ role ] = picture[ role ].aspect;
+			else if( source == SOURCE_FILE )
+				status = !files[ role ].media ? ": pilih file dulu" : files[ role ].media->Failed() ? ": file tidak bisa dibuka" : ": memuat...";
+			else if( source >= SOURCE_LAYER )
+				status = ": pasang Corp Kirim Layer di layer itu";
 			else if( KindOf( source ) == INPUT_NDI && !hub.NdiAvailable() )
 				status = ": NDI Runtime tidak ada";
 			else
@@ -647,6 +730,10 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		}
 		//masalah sinyal tampil di judul parameter
 		SetParamDisplayName( RoleParam( role, SOURCE ), "Sumber " + std::string( roleNames[ role ] ) + status, true );
+
+		ShowFileControls( role, source == SOURCE_FILE, true );
+		if( source == SOURCE_FILE && files[ role ].media && files[ role ].media->Duration() > 0.0 )
+			SetParamDisplayName( RoleParam( role, FILE_POSITION ), "Video Posisi " + TimeText( files[ role ].media->Position() ) + " / " + TimeText( files[ role ].media->Duration() ), true );
 
 		mode[ role ] = Option( RoleParam( role, MODE ), 3 );
 		view[ role ][ 0 ] = std::max( Get( role, ZOOM ), 0.01f );
@@ -699,15 +786,18 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 FFResult CorpLayout::DeInitGL()
 {
+	auto release = []( LiveTexture& target ) {
+		glDeleteTextures( 2, target.planes );
+		glDeleteTextures( 1, &target.rgba );
+		if( target.fbo )
+			glDeleteFramebuffers( 1, &target.fbo );
+		target = LiveTexture();
+	};
 	for( auto& kind : live )
 		for( LiveTexture& target : kind )
-		{
-			glDeleteTextures( 2, target.planes );
-			glDeleteTextures( 1, &target.rgba );
-			if( target.fbo )
-				glDeleteFramebuffers( 1, &target.fbo );
-			target = LiveTexture();
-		}
+			release( target );
+	for( FileSlot& file : files )
+		release( file.texture );
 	for( std::unique_ptr< SpoutInput >& spout : spouts )
 	{
 		if( spout )
@@ -726,8 +816,48 @@ FFResult CorpLayout::SetFloatParameter( unsigned int index, float value )
 		return FF_FAIL;
 	if( index == INTRO_REPLAY && value > 0.5f && values[ index ] <= 0.5f )
 		replay = true;
+	for( int role = 0; role < 3; ++role )
+	{
+		if( !files[ role ].media )
+			continue;
+		if( index == RoleParam( role, FILE_RESTART ) && value > 0.5f && values[ index ] <= 0.5f )
+			files[ role ].media->Seek( 0.0f );
+		if( index == RoleParam( role, FILE_POSITION ) && value != values[ index ] )
+			files[ role ].media->Seek( value );
+	}
 	values[ index ] = value;
 	return FF_SUCCESS;
+}
+
+FFResult CorpLayout::SetTextParameter( unsigned int index, const char* value )
+{
+	for( int role = 0; role < 3; ++role )
+	{
+		if( index != RoleParam( role, FILE_PATH ) )
+			continue;
+		FileSlot& file = files[ role ];
+		const std::string path = value ? value : "";
+		if( path != file.path )
+		{
+			if( file.media )
+				file.media->Close();
+			file.media.reset();
+			file.path = path;
+		}
+		return FF_SUCCESS;
+	}
+	return FF_FAIL;
+}
+
+char* CorpLayout::GetTextParameter( unsigned int index )
+{
+	for( int role = 0; role < 3; ++role )
+		if( index == RoleParam( role, FILE_PATH ) )
+		{
+			files[ role ].text = files[ role ].path;
+			return &files[ role ].text[ 0 ];
+		}
+	return nullptr;
 }
 
 float CorpLayout::GetFloatParameter( unsigned int index )

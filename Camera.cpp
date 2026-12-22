@@ -2,39 +2,11 @@
 #define NOMINMAX
 #endif
 #include "Worker.h"
-#include <windows.h>
-#include <mfapi.h>
-#include <mfidl.h>
-#include <mfreadwrite.h>
+#include "WindowsMedia.h"
 #include <mferror.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
-
-static const DWORD VIDEO = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-
-template< class T >
-class Com
-{
-public:
-	Com() = default;
-	Com( const Com& ) = delete;
-	Com& operator=( const Com& ) = delete;
-	~Com() { Reset(); }
-	void Reset()
-	{
-		if( p )
-			p->Release();
-		p = nullptr;
-	}
-	T** Put() { Reset(); return &p; }
-	T* operator->() const { return p; }
-	T* Get() const { return p; }
-	explicit operator bool() const { return p != nullptr; }
-
-private:
-	T* p = nullptr;
-};
 
 class Camera : public Worker
 {
@@ -63,7 +35,7 @@ static std::string ToUtf8( const wchar_t* text )
 	return out;
 }
 
-static bool ReadLayout( IMFSourceReader* reader, VideoFrame& out )
+bool ReadLayout( IMFSourceReader* reader, VideoFrame& out )
 {
 	Com< IMFMediaType > type;
 	GUID subtype;
@@ -111,6 +83,25 @@ static bool ReadLayout( IMFSourceReader* reader, VideoFrame& out )
 	return true;
 }
 
+std::shared_ptr< VideoFrame > CopySample( IMFSample* sample, const VideoFrame& layout )
+{
+	Com< IMFMediaBuffer > buffer;
+	BYTE* bytes = nullptr;
+	DWORD length = 0;
+	if( FAILED( sample->ConvertToContiguousBuffer( buffer.Put() ) ) ||
+		FAILED( buffer->Lock( &bytes, nullptr, &length ) ) )
+		return nullptr;
+	const size_t needed = (size_t)layout.stride * layout.rows * ( layout.format == VideoFrame::NV12 ? 3 : 2 ) / 2;
+	std::shared_ptr< VideoFrame > frame;
+	if( length >= needed )
+	{
+		frame = std::make_shared< VideoFrame >( layout );
+		frame->data.assign( bytes, bytes + needed );
+	}
+	buffer->Unlock();
+	return frame;
+}
+
 class ReaderCallback : public IMFSourceReaderCallback
 {
 public:
@@ -154,7 +145,7 @@ public:
 
 		std::shared_ptr< VideoFrame > frame;
 		if( SUCCEEDED( status ) && sample )
-			frame = Copy( sample, layout );
+			frame = CopySample( sample, layout );
 
 		std::lock_guard< std::mutex > lock( camera->mutex );
 		if( session != camera->session || !camera->reader )
@@ -173,25 +164,6 @@ public:
 	}
 
 private:
-	static std::shared_ptr< VideoFrame > Copy( IMFSample* sample, const VideoFrame& layout )
-	{
-		Com< IMFMediaBuffer > buffer;
-		BYTE* bytes = nullptr;
-		DWORD length = 0;
-		if( FAILED( sample->ConvertToContiguousBuffer( buffer.Put() ) ) ||
-			FAILED( buffer->Lock( &bytes, nullptr, &length ) ) )
-			return nullptr;
-		const size_t needed = (size_t)layout.stride * layout.rows * ( layout.format == VideoFrame::NV12 ? 3 : 2 ) / 2;
-		std::shared_ptr< VideoFrame > frame;
-		if( length >= needed )
-		{
-			frame = std::make_shared< VideoFrame >( layout );
-			frame->data.assign( bytes, bytes + needed );
-		}
-		buffer->Unlock();
-		return frame;
-	}
-
 	Camera* const camera;
 	const uint64_t session;
 	std::atomic< ULONG > references{ 1 };

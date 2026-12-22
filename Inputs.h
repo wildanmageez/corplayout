@@ -12,6 +12,7 @@ struct VideoFrame
 	int rows = 0;             //tinggi buffer, bisa lebih besar dari height
 	int stride = 0;           //byte per baris
 	bool bottomUp = false, fullRange = false, bt601 = false;
+	bool alpha = false;//BGRA premultiplied dengan transparansi
 	std::vector< uint8_t > data;
 };
 
@@ -34,7 +35,15 @@ struct LayoutState
 	float box[ 3 ][ 5 ];
 };
 
-//Satu hub untuk seluruh Resolume. CorpLayout.dll dan CorpLayoutSource.dll memakai hub yang sama,
+//Gambar yang dikirim plugin Kirim Layer. Teksturnya milik pengirim.
+struct LayerImage
+{
+	unsigned int texture = 0;
+	int width = 0, height = 0;
+	float aspect = 1.0f;
+};
+
+//Satu hub untuk seluruh Resolume. Semua DLL Corp Layout memakai hub yang sama,
 //supaya capture card tidak dibuka dua kali. Kalau isi class ini, LiveInput atau VideoFrame berubah,
 //naikkan HUB_VERSION di Hub.cpp.
 class InputHub
@@ -53,6 +62,24 @@ public:
 	//posisi kotak yang terakhir tampil, untuk transisi antar clip
 	virtual void PutLayout( const void* owner, const LayoutState& state ) = 0;
 	virtual bool GetLayout( const void* owner, LayoutState& state ) = 0;
+
+	virtual void PutLayer( const void* owner, int slot, const LayerImage& image ) = 0;
+	virtual void RemoveLayer( const void* owner ) = 0;//wajib sebelum teksturnya dihapus
+	virtual bool GetLayer( int slot, LayerImage& image ) = 0;//false = layer tidak sedang tampil
+};
+
+//Foto atau video dari disk, dibaca di thread terpisah. Satu objek untuk satu kotak di satu clip.
+class MediaFile : public LiveInput
+{
+public:
+	static std::shared_ptr< MediaFile > Open( const std::string& path );//UTF-8
+	virtual void Close() = 0;//wajib dipanggil sebelum objek dilepas
+
+	virtual void Control( bool play, bool loop, float speed ) = 0;
+	virtual void Seek( float position ) = 0;//0..1
+	virtual bool Failed() = 0;
+	virtual double Position() = 0;//detik
+	virtual double Duration() = 0;//0 = foto
 };
 
 //Penerima Spout. Semua fungsi harus dipanggil dari thread render.

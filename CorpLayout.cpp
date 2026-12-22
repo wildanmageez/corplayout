@@ -48,7 +48,7 @@ static const char* const roleNames[] = { "Cam A", "Presentasi", "Cam B" };
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< CorpLayout >,
 	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "Corp Layout Src" : "Corp Layout",
-	2, 1, 1, 6,
+	2, 1, 1, 7,
 	IS_SOURCE ? FF_SOURCE : FF_EFFECT,
 	"Layout livecam dan presentasi untuk event. Built by WMGZ",
 	"Corp Layout" );
@@ -222,40 +222,43 @@ CorpLayout::CorpLayout() :
 	for( int role = 0; role < 3; ++role )
 	{
 		const char* const group = roleNames[ role ];
+		//Resolume memotong nama parameter jadi 16 huruf. Nama yang jadi kembar setelah dipotong bisa membuat
+		//Resolume crash saat dibuka, jadi 16 huruf pertama tiap nama harus unik.
 		const std::string prefix = std::string( group ) + " ";
-		auto range = [ & ]( int setting, const char* name, float value, float min, float max ) {
-			AddRange( RoleParam( role, setting ), prefix + name, value, min, max, group );
+		const std::string suffix = role == 1 ? " Pres" : " " + prefix.substr( 0, 5 );
+		auto range = [ & ]( int setting, const std::string& name, float value, float min, float max ) {
+			AddRange( RoleParam( role, setting ), name, value, min, max, group );
 		};
 		AddOption( RoleParam( role, SOURCE ), std::string( "Sumber " ) + group, std::vector< std::string >( IS_SOURCE ? NUM_SOURCES - 1 : NUM_SOURCES ), 0.0f, group );
 		SetFileParamInfo( RoleParam( role, FILE_PATH ), ( prefix + "File" ).c_str(),
 						  { "jpg", "jpeg", "png", "bmp", "tif", "tiff", "gif", "webp", "heic", "mp4", "mov", "m4v", "wmv", "avi", "mkv" }, "" );
 		SetParamGroup( RoleParam( role, FILE_PATH ), group );
-		auto toggle = [ & ]( int setting, const char* name, unsigned int type, bool value ) {
-			SetParamInfo( RoleParam( role, setting ), ( prefix + name ).c_str(), type, value );
+		auto toggle = [ & ]( int setting, const std::string& name, unsigned int type, bool value ) {
+			SetParamInfo( RoleParam( role, setting ), name.c_str(), type, value );
 			SetParamGroup( RoleParam( role, setting ), group );
 			values[ RoleParam( role, setting ) ] = value ? 1.0f : 0.0f;
 		};
-		AddOption( RoleParam( role, FILE_TRANSPORT ), prefix + "Video Transport", { "Play", "Pause", "Stop" }, 0.0f, group );
-		AddOption( RoleParam( role, FILE_LOOP ), prefix + "Video Ulang", { "Loop", "Sekali" }, 0.0f, group );
-		range( FILE_POSITION, "Video Posisi", 0.0f, 0.0f, 1.0f );
-		range( FILE_SPEED, "Video Kecepatan", 1.0f, 0.25f, 2.0f );
-		toggle( FILE_FROM_START, "Video Mulai dari Awal saat Diklik", FF_TYPE_BOOLEAN, true );
+		AddOption( RoleParam( role, FILE_TRANSPORT ), "Player" + suffix, { "Play", "Pause", "Stop" }, 0.0f, group );
+		AddOption( RoleParam( role, FILE_LOOP ), "Ulang" + suffix, { "Loop", "Sekali" }, 0.0f, group );
+		range( FILE_POSITION, "Posisi" + suffix, 0.0f, 0.0f, 1.0f );
+		range( FILE_SPEED, "Speed" + suffix, 1.0f, 0.25f, 2.0f );
+		toggle( FILE_FROM_START, "Restart" + suffix, FF_TYPE_BOOLEAN, true );
 		ShowFileControls( role, false, false );
 		//kamera dipotong supaya penuh, slide presentasi jangan sampai terpotong
 		AddOption( RoleParam( role, MODE ), prefix + "Mode Gambar", { "Penuh (dipotong)", "Utuh", "Tarik" }, role == 1 ? 1.0f : 0.0f, group );
-		range( ZOOM, "Zoom Gambar", 1.0f, 0.2f, 3.0f );
-		range( MOVE_X, "Geser Gambar X", 0.0f, -1.0f, 1.0f );
-		range( MOVE_Y, "Geser Gambar Y", 0.0f, -1.0f, 1.0f );
-		toggle( MIRROR, "Cermin", FF_TYPE_BOOLEAN, false );
-		range( BOX_SCALE, "Scale Kotak", 1.0f, 0.2f, 3.0f );
-		range( BOX_WIDTH, "Lebar Kotak", 1.0f, 0.2f, 3.0f );
-		range( BOX_HEIGHT, "Tinggi Kotak", 1.0f, 0.2f, 3.0f );
-		range( BOX_X, "Posisi Kotak X", 0.0f, -1.0f, 1.0f );
-		range( BOX_Y, "Posisi Kotak Y", 0.0f, -1.0f, 1.0f );
-		range( OPACITY, "Opacity", 1.0f, 0.0f, 1.0f );
-		range( BRIGHTNESS, "Brightness", 0.0f, -1.0f, 1.0f );
-		range( CONTRAST, "Contrast", 1.0f, 0.0f, 2.0f );
-		range( SATURATION, "Saturation", 1.0f, 0.0f, 2.0f );
+		range( ZOOM, prefix + "Zoom Gambar", 1.0f, 0.2f, 3.0f );
+		range( MOVE_X, "Geser X" + suffix, 0.0f, -1.0f, 1.0f );
+		range( MOVE_Y, "Geser Y" + suffix, 0.0f, -1.0f, 1.0f );
+		toggle( MIRROR, prefix + "Cermin", FF_TYPE_BOOLEAN, false );
+		range( BOX_SCALE, prefix + "Scale Kotak", 1.0f, 0.2f, 3.0f );
+		range( BOX_WIDTH, prefix + "Lebar Kotak", 1.0f, 0.2f, 3.0f );
+		range( BOX_HEIGHT, prefix + "Tinggi Kotak", 1.0f, 0.2f, 3.0f );
+		range( BOX_X, "Kotak X" + suffix, 0.0f, -1.0f, 1.0f );
+		range( BOX_Y, "Kotak Y" + suffix, 0.0f, -1.0f, 1.0f );
+		range( OPACITY, prefix + "Opacity", 1.0f, 0.0f, 1.0f );
+		range( BRIGHTNESS, prefix + "Brightness", 0.0f, -1.0f, 1.0f );
+		range( CONTRAST, prefix + "Contrast", 1.0f, 0.0f, 2.0f );
+		range( SATURATION, prefix + "Saturation", 1.0f, 0.0f, 2.0f );
 	}
 	//Nama asli harus unik karena dipakai untuk menyimpan komposisi. Yang tampil cukup yang pendek.
 	//Tanpa event, karena SDK meminta event tidak dikirim saat plugin baru dibuat.

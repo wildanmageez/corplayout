@@ -16,7 +16,7 @@ public:
 private:
 	ffglex::FFGLShader shader;
 	ffglex::FFGLScreenQuad quad;
-	float values[ 7 ];
+	float values[ 10 ];
 	float box[ 3 ][ 5 ];//x, y, w, h, alpha untuk Cam A, Presentasi, Cam B
 	std::chrono::steady_clock::time_point lastFrame;
 	bool firstFrame = true;

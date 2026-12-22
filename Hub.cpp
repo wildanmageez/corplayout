@@ -7,7 +7,7 @@
 #include <atomic>
 #include <thread>
 
-#define HUB_VERSION "4"
+#define HUB_VERSION "5"
 
 bool PinModule()
 {
@@ -120,37 +120,35 @@ public:
 		return best != nullptr;
 	}
 
-	void PutLayer( const void* owner, int slot, const LayerImage& image ) override
+	void PutLayer( const void* owner, int slot, const LayerImage& image, bool started ) override
 	{
 		std::lock_guard< std::mutex > lock( mutex );
-		for( Layer& layer : layers )
-			if( layer.owner == owner )
-				layer = Layer();
-		layers[ slot ] = { owner, Clock::now(), image };
+		auto found = std::find_if( layers.begin(), layers.end(), [ & ]( const Layer& layer ) { return layer.owner == owner; } );
+		if( found == layers.end() )
+		{
+			layers.push_back( Layer() );
+			found = layers.end() - 1;
+			started = true;
+		}
+		const auto now = Clock::now();
+		*found = { owner, slot, now, started ? now : found->start, image };
 	}
 
 	void RemoveLayer( const void* owner ) override
 	{
 		std::lock_guard< std::mutex > lock( mutex );
-		for( Layer& layer : layers )
-			if( layer.owner == owner )
-				layer = Layer();
+		layers.erase( std::remove_if( layers.begin(), layers.end(), [ & ]( const Layer& layer ) { return layer.owner == owner; } ), layers.end() );
 	}
 
-	bool GetLayer( int slot, LayerImage& image ) override
-	{
-		std::lock_guard< std::mutex > lock( mutex );
-		if( !layers[ slot ].owner || Clock::now() - layers[ slot ].time > std::chrono::milliseconds( 500 ) )
-			return false;
-		image = layers[ slot ].image;
-		return true;
-	}
+	bool GetLayer( int slot, LayerImage& image ) override { return NewestLayer( nullptr, slot, image ); }
+	bool GetPreviousLayer( const void* owner, int slot, LayerImage& image ) override { return NewestLayer( owner, slot, image ); }
 
 private:
 	struct Layer
 	{
 		const void* owner = nullptr;
-		Clock::time_point time;
+		int slot = 0;
+		Clock::time_point time, start;
 		LayerImage image;
 	};
 	struct Layout
@@ -159,6 +157,19 @@ private:
 		Clock::time_point time;
 		LayoutState state;
 	};
+
+	bool NewestLayer( const void* except, int slot, LayerImage& image )
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		const Layer* best = nullptr;
+		for( const Layer& layer : layers )
+			if( layer.owner != except && layer.slot == slot && Clock::now() - layer.time < std::chrono::milliseconds( 500 ) &&
+				( !best || layer.start > best->start ) )
+				best = &layer;
+		if( best )
+			image = best->image;
+		return best != nullptr;
+	}
 
 	FoundInput Lookup( InputKind kind, int slot )
 	{
@@ -238,7 +249,7 @@ private:
 	LiveInput* cameras[ SLOTS ];
 	LiveInput* ndi[ SLOTS ];
 	Layout layouts[ 2 ];
-	Layer layers[ SLOTS ];
+	std::vector< Layer > layers;
 };
 
 //DLL pertama yang dimuat membuat hub dan membagikan alamatnya ke DLL satunya.

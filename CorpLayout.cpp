@@ -21,14 +21,18 @@ enum Param : FFUInt32
 enum Setting
 {
 	SOURCE,
-	FILE_PATH, FILE_PLAY, FILE_LOOP, FILE_RESTART, FILE_POSITION, FILE_SPEED, FILE_FROM_START,
+	FILE_PATH, FILE_TRANSPORT, FILE_LOOP, FILE_POSITION, FILE_SPEED, FILE_FROM_START,
 	MODE, ZOOM, MOVE_X, MOVE_Y, MIRROR,
 	BOX_SCALE, BOX_WIDTH, BOX_HEIGHT, BOX_X, BOX_Y,
 	OPACITY, BRIGHTNESS, CONTRAST, SATURATION,
 	NUM_SETTINGS
 };
-static const unsigned int CLIP_SIZE = FIRST_ROLE + 3 * NUM_SETTINGS;//hanya di versi efek
-static const unsigned int NUM_PARAMS = CLIP_SIZE + 1;
+enum Transport { TRANSPORT_PLAY, TRANSPORT_PAUSE, TRANSPORT_STOP };
+//Nomor parameter harus berurutan tanpa celah. CLIP_SIZE hanya ada di versi efek, jadi di source ditaruh paling akhir.
+static const unsigned int LAST_ROLE = FIRST_ROLE + 3 * NUM_SETTINGS;
+static const unsigned int CLIP_SIZE = IS_SOURCE ? LAST_ROLE + 1 : LAST_ROLE;
+static const unsigned int CREDIT = IS_SOURCE ? LAST_ROLE : LAST_ROLE + 1;
+static const unsigned int NUM_PARAMS = LAST_ROLE + 2;
 static unsigned int RoleParam( int role, int setting ) { return FIRST_ROLE + role * NUM_SETTINGS + setting; }
 
 enum Intro { INTRO_NONE, INTRO_FADE, INTRO_SIDES, INTRO_BOTTOM, INTRO_ZOOM, INTRO_CONTINUE, NUM_INTROS };
@@ -44,9 +48,9 @@ static const char* const roleNames[] = { "Cam A", "Presentasi", "Cam B" };
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< CorpLayout >,
 	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "Corp Layout Src" : "Corp Layout",
-	2, 1, 1, 4,
+	2, 1, 1, 5,
 	IS_SOURCE ? FF_SOURCE : FF_EFFECT,
-	"Layout livecam dan presentasi untuk event",
+	"Layout livecam dan presentasi untuk event. Built by WMGZ",
 	"Corp Layout" );
 
 static const char vertexCode[] = R"(#version 410 core
@@ -231,9 +235,8 @@ CorpLayout::CorpLayout() :
 			SetParamGroup( RoleParam( role, setting ), group );
 			values[ RoleParam( role, setting ) ] = value ? 1.0f : 0.0f;
 		};
-		toggle( FILE_PLAY, "Video Play", FF_TYPE_BOOLEAN, true );
-		toggle( FILE_LOOP, "Video Loop", FF_TYPE_BOOLEAN, true );
-		toggle( FILE_RESTART, "Video Ulang dari Awal", FF_TYPE_EVENT, false );
+		AddOption( RoleParam( role, FILE_TRANSPORT ), prefix + "Video Transport", { "Play", "Pause", "Stop" }, 0.0f, group );
+		AddOption( RoleParam( role, FILE_LOOP ), prefix + "Video Ulang", { "Loop", "Sekali" }, 0.0f, group );
 		range( FILE_POSITION, "Video Posisi", 0.0f, 0.0f, 1.0f );
 		range( FILE_SPEED, "Video Kecepatan", 1.0f, 0.25f, 2.0f );
 		toggle( FILE_FROM_START, "Video Mulai dari Awal saat Diklik", FF_TYPE_BOOLEAN, true );
@@ -254,9 +257,28 @@ CorpLayout::CorpLayout() :
 		range( CONTRAST, "Contrast", 1.0f, 0.0f, 2.0f );
 		range( SATURATION, "Saturation", 1.0f, 0.0f, 2.0f );
 	}
+	//Nama asli harus unik karena dipakai untuk menyimpan komposisi. Yang tampil cukup yang pendek.
+	static const char* const labels[ NUM_SETTINGS ] = {
+		"Sumber", "File", "Player", "Ulang", "Posisi", "Speed", "Auto Restart",
+		"Mode", "Zoom", "Geser X", "Geser Y", "Mirror",
+		"Scale Kotak", "Lebar Kotak", "Tinggi Kotak", "Kotak X", "Kotak Y",
+		"Opacity", "Brightness", "Contrast", "Saturation" };
+	for( int role = 0; role < 3; ++role )
+		for( int setting = 0; setting < NUM_SETTINGS; ++setting )
+			SetParamDisplayName( RoleParam( role, setting ), labels[ setting ], true );
+	SetParamDisplayName( SPEED, "Speed Layout", true );
+	SetParamDisplayName( FRONT, "Paling Depan", true );
+	SetParamDisplayName( KEEP_OPEN, "Kamera Siap", true );
+	SetParamDisplayName( INTRO, "Jenis", true );
+	SetParamDisplayName( INTRO_TIME, "Durasi (s)", true );
+	SetParamDisplayName( INTRO_DELAY, "Jeda (s)", true );
+	SetParamDisplayName( INTRO_REPLAY, "Tes", true );
+
 	//harus sama dengan Auto Size di Resolume; video dianggap 16:9
 	if( !IS_SOURCE )
-		AddOption( CLIP_SIZE, "Auto Size Clip", { "Fit", "Stretch" }, 0.0f, "Layout" );
+		AddOption( CLIP_SIZE, "Auto Size Clip", { "Fit", "Stretch" }, 0.0f, "Clip" );
+	SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
+	SetParamGroup( CREDIT, "Info" );
 
 	InputHub::Get().Touch();
 	InputHub::Get().WaitForNames();
@@ -496,10 +518,28 @@ CorpLayout::Picture CorpLayout::GetFile( int role, GLuint hostFbo )
 	}
 	else if( triggered && Get( role, FILE_FROM_START ) > 0.5f )
 		file.media->Seek( 0.0f );
-	file.media->Control( Get( role, FILE_PLAY ) > 0.5f, Get( role, FILE_LOOP ) > 0.5f, Get( role, FILE_SPEED ) );
+	file.media->Control( Option( RoleParam( role, FILE_TRANSPORT ), 3 ) == TRANSPORT_PLAY, Option( RoleParam( role, FILE_LOOP ), 2 ) == 0, Get( role, FILE_SPEED ) );
 	if( UpdateLive( *file.media, file.texture, hostFbo ) )
 		picture = { file.texture.rgba, (float)file.texture.width / file.texture.height, file.texture.alpha };
 	return picture;
+}
+
+//Slider posisi ikut berjalan bersama video
+void CorpLayout::ReportPosition( int role )
+{
+	FileSlot& file = files[ role ];
+	const double duration = file.media ? file.media->Duration() : 0.0;
+	const auto now = std::chrono::steady_clock::now();
+	if( duration <= 0.0 || now - file.lastReport < std::chrono::milliseconds( 200 ) || now - file.lastSeek < std::chrono::milliseconds( 500 ) )
+		return;
+	const unsigned int index = RoleParam( role, FILE_POSITION );
+	const float position = std::min( std::max( (float)( file.media->Position() / duration ), 0.0f ), 1.0f );
+	if( position == values[ index ] )
+		return;
+	file.lastReport = now;
+	file.reported[ file.reports++ % 8 ] = position;
+	values[ index ] = position;
+	RaiseParamEvent( index, FF_EVENT_FLAG_VALUE );
 }
 
 static std::string TimeText( double seconds )
@@ -704,7 +744,7 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	for( int role = 0; role < 3; ++role )
 	{
 		const int source = Option( RoleParam( role, SOURCE ), NUM_SOURCES );
-		std::string status;
+		const char* status = "Sumber";
 		aspect[ role ] = video;
 		if( source < SOURCE_CAMERA )
 			kind[ role ] = source == SOURCE_CLIP && clip ? 1 : 0;
@@ -720,20 +760,23 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			if( picture[ role ].texture )
 				aspect[ role ] = picture[ role ].aspect;
 			else if( source == SOURCE_FILE )
-				status = !files[ role ].media ? ": pilih file dulu" : files[ role ].media->Failed() ? ": file tidak bisa dibuka" : ": memuat...";
+				status = !files[ role ].media ? "Pilih File" : files[ role ].media->Failed() ? "File Error" : "Memuat...";
 			else if( source >= SOURCE_LAYER )
-				status = ": pasang Corp Kirim Layer di layer itu";
+				status = "No Sender";
 			else if( KindOf( source ) == INPUT_NDI && !hub.NdiAvailable() )
-				status = ": NDI Runtime tidak ada";
+				status = "No NDI";
 			else
-				status = hub.Name( KindOf( source ), SlotOf( source ) ).empty() ? ": tidak ditemukan" : ": tidak ada sinyal";
+				status = hub.Name( KindOf( source ), SlotOf( source ) ).empty() ? "Not Found" : "No Signal";
 		}
-		//masalah sinyal tampil di judul parameter
-		SetParamDisplayName( RoleParam( role, SOURCE ), "Sumber " + std::string( roleNames[ role ] ) + status, true );
+		//masalah sinyal tampil di judul parameter; harus pendek supaya tidak terpotong
+		SetParamDisplayName( RoleParam( role, SOURCE ), status, true );
 
 		ShowFileControls( role, source == SOURCE_FILE, true );
 		if( source == SOURCE_FILE && files[ role ].media && files[ role ].media->Duration() > 0.0 )
-			SetParamDisplayName( RoleParam( role, FILE_POSITION ), "Video Posisi " + TimeText( files[ role ].media->Position() ) + " / " + TimeText( files[ role ].media->Duration() ), true );
+		{
+			ReportPosition( role );
+			SetParamDisplayName( RoleParam( role, FILE_POSITION ), TimeText( files[ role ].media->Position() ) + "/" + TimeText( files[ role ].media->Duration() ), true );
+		}
 
 		mode[ role ] = Option( RoleParam( role, MODE ), 3 );
 		view[ role ][ 0 ] = std::max( Get( role, ZOOM ), 0.01f );
@@ -820,10 +863,18 @@ FFResult CorpLayout::SetFloatParameter( unsigned int index, float value )
 	{
 		if( !files[ role ].media )
 			continue;
-		if( index == RoleParam( role, FILE_RESTART ) && value > 0.5f && values[ index ] <= 0.5f )
-			files[ role ].media->Seek( 0.0f );
-		if( index == RoleParam( role, FILE_POSITION ) && value != values[ index ] )
-			files[ role ].media->Seek( value );
+		FileSlot& file = files[ role ];
+		if( index == RoleParam( role, FILE_TRANSPORT ) && value != values[ index ] && std::lround( value ) == TRANSPORT_STOP )
+			file.media->Seek( 0.0f );
+		if( index == RoleParam( role, FILE_POSITION ) )
+		{
+			//Resolume bisa mengirim balik posisi yang baru kita laporkan
+			for( unsigned int i = 0; i < std::min( file.reports, 8u ); ++i )
+				if( std::fabs( file.reported[ i ] - value ) < 0.0001f )
+					return FF_SUCCESS;
+			file.lastSeek = std::chrono::steady_clock::now();
+			file.media->Seek( value );
+		}
 	}
 	values[ index ] = value;
 	return FF_SUCCESS;

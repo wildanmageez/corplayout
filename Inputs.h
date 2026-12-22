@@ -63,7 +63,10 @@ public:
 	virtual void PutLayout( const void* owner, const LayoutState& state ) = 0;
 	virtual bool GetLayout( const void* owner, LayoutState& state ) = 0;
 
-	virtual void PutLayer( const void* owner, int slot, const LayerImage& image ) = 0;
+	//started = clip pengirim baru saja diklik; yang terakhir diklik yang tampil
+	virtual void PutLayer( const void* owner, int slot, const LayerImage& image, bool started ) = 0;
+	//gambar pengirim lain di slot yang sama, untuk transisi antar clip
+	virtual bool GetPreviousLayer( const void* owner, int slot, LayerImage& image ) = 0;
 	virtual void RemoveLayer( const void* owner ) = 0;//wajib sebelum teksturnya dihapus
 	virtual bool GetLayer( int slot, LayerImage& image ) = 0;//false = layer tidak sedang tampil
 };

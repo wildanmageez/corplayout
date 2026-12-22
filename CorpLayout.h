@@ -45,6 +45,7 @@ private:
 	bool UpdateLive( LiveInput& input, LiveTexture& target, GLuint hostFbo );
 	Picture GetPicture( int source, GLuint hostFbo );
 	Picture GetFile( int role, GLuint hostFbo );
+	void ReportPosition( int role );
 	void ShowFileControls( int role, bool visible, bool raiseEvent );
 	void ComputeLayout( float w, float h, float target[ 3 ][ 5 ] ) const;
 	LayoutState Animate( float w, float h );
@@ -58,6 +59,10 @@ private:
 		std::string path, text;//text = salinan untuk GetTextParameter
 		std::shared_ptr< MediaFile > media;
 		LiveTexture texture;
+		//posisi yang baru dilaporkan ke Resolume, supaya tidak dikira geseran pengguna
+		float reported[ 8 ] = {};
+		unsigned int reports = 0;
+		std::chrono::steady_clock::time_point lastReport, lastSeek;
 	};
 	FileSlot files[ 3 ];
 	std::unique_ptr< SpoutInput > spouts[ SLOTS ];

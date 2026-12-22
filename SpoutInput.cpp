@@ -2,52 +2,44 @@
 #define NOMINMAX
 #endif
 #include "SpoutReceiver.h"
-#include "Inputs.h"
-#include <algorithm>
-#include <chrono>
+#include "SpoutSenderNames.h"
+#include "Worker.h"
 
 struct SpoutInput::Impl
 {
 	SpoutReceiver receiver;
-	std::chrono::steady_clock::time_point lastScan;
 };
 
-//Nomor slot tetap selama Resolume terbuka: pengirim baru selalu ditambahkan di belakang
-static std::string SenderForSlot( SpoutReceiver& receiver, int slot )
+std::vector< FoundInput > ScanSpout()
 {
-	static std::mutex mutex;
-	static std::vector< std::string > known;
-	std::lock_guard< std::mutex > lock( mutex );
-	for( int i = 0, count = receiver.GetSenderCount(); i < count; ++i )
+	static spoutSenderNames& names = *new spoutSenderNames;
+	std::vector< FoundInput > found;
+	for( int i = 0, count = names.GetSenderCount(); i < count; ++i )
 	{
 		char sender[ 256 ] = {};
-		if( receiver.GetSender( i, sender, 256 ) && sender[ 0 ] &&
-			std::find( known.begin(), known.end(), sender ) == known.end() )
-			known.push_back( sender );
+		if( names.GetSender( i, sender, 256 ) && sender[ 0 ] )
+			found.push_back( { sender, sender } );
 	}
-	return slot < (int)known.size() ? known[ slot ] : "";
+	return found;
 }
 
-SpoutInput::SpoutInput( int slot ) :
-	impl( new Impl ), slot( slot )
+SpoutInput::SpoutInput() :
+	impl( new Impl )
 {
 }
 
 SpoutInput::~SpoutInput() = default;
 
-bool SpoutInput::Update( unsigned int hostFbo )
+bool SpoutInput::Update( const std::string& sender, unsigned int hostFbo )
 {
-	if( name.empty() )
+	if( sender != name )
 	{
-		const auto now = std::chrono::steady_clock::now();
-		if( now - impl->lastScan < std::chrono::seconds( 1 ) )
-			return false;
-		impl->lastScan = now;
-		name = SenderForSlot( impl->receiver, slot );
-		if( name.empty() )
-			return false;
+		Release();
+		name = sender;
 		impl->receiver.SetReceiverName( name.c_str() );
 	}
+	if( name.empty() )
+		return false;
 
 	//true = dibalik, karena tekstur DirectX dimulai dari atas dan OpenGL dari bawah
 	if( !impl->receiver.ReceiveTexture( texture, GL_TEXTURE_2D, true, hostFbo ) )

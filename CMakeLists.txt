@@ -22,7 +22,7 @@ if( MINGW )
 endif()
 
 foreach( name CorpLayout CorpLayoutSource )
-	add_library( ${name} SHARED CorpLayout.cpp Camera.cpp SpoutInput.cpp ${FFGL_SOURCES} )
+	add_library( ${name} SHARED CorpLayout.cpp Hub.cpp Camera.cpp NdiInput.cpp SpoutInput.cpp ${FFGL_SOURCES} )
 	target_include_directories( ${name} PRIVATE "${FFGL_DIR}/source/lib" "${FFGL_DIR}/deps/glew-2.1.0/include" )
 	target_compile_definitions( ${name} PRIVATE GLEW_STATIC )
 	target_link_libraries( ${name} PRIVATE spout "${GLEW_LIB}" opengl32 mf mfplat mfreadwrite mfuuid ole32 )

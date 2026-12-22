@@ -1,19 +1,16 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include "Inputs.h"
+#include "Worker.h"
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
 #include <algorithm>
-#include <chrono>
-#include <condition_variable>
+#include <atomic>
 #include <cstdlib>
-#include <thread>
 
-using Clock = std::chrono::steady_clock;
 static const DWORD VIDEO = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM;
 
 template< class T >
@@ -39,21 +36,19 @@ private:
 	T* p = nullptr;
 };
 
-struct Camera::Shared
+class Camera : public Worker
 {
-	std::mutex mutex;
-	std::condition_variable wake;
-	bool running = false;
-	Clock::time_point lastUse;
-	std::string name;
+public:
+	using Worker::Worker;
 
-	//hasil dari callback
+private:
+	friend class ReaderCallback;
+	friend struct Device;
+	void Run() override;
+
 	IMFSourceReader* reader = nullptr;//hanya valid selama perangkat terbuka
 	uint64_t session = 0;
 	bool failed = false;
-	Clock::time_point lastFrame;
-	std::shared_ptr< const VideoFrame > frame;
-	uint64_t serial = 0;
 	VideoFrame layout;//format aktif, tanpa data
 };
 
@@ -119,8 +114,8 @@ static bool ReadLayout( IMFSourceReader* reader, VideoFrame& out )
 class ReaderCallback : public IMFSourceReaderCallback
 {
 public:
-	ReaderCallback( std::shared_ptr< Camera::Shared > shared, uint64_t session ) :
-		shared( std::move( shared ) ), session( session ) {}
+	ReaderCallback( Camera* camera, uint64_t session ) :
+		camera( camera ), session( session ) {}
 	virtual ~ReaderCallback() = default;
 
 	STDMETHODIMP QueryInterface( REFIID iid, void** out ) override
@@ -149,32 +144,30 @@ public:
 	{
 		VideoFrame layout;
 		{
-			std::lock_guard< std::mutex > lock( shared->mutex );
-			if( session != shared->session || !shared->reader )
+			std::lock_guard< std::mutex > lock( camera->mutex );
+			if( session != camera->session || !camera->reader )
 				return S_OK;
-			if( flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED && !ReadLayout( shared->reader, shared->layout ) )
+			if( flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED && !ReadLayout( camera->reader, camera->layout ) )
 				status = E_FAIL;
-			layout = shared->layout;
+			layout = camera->layout;
 		}
 
 		std::shared_ptr< VideoFrame > frame;
 		if( SUCCEEDED( status ) && sample )
 			frame = Copy( sample, layout );
 
-		std::lock_guard< std::mutex > lock( shared->mutex );
-		if( session != shared->session || !shared->reader )
+		std::lock_guard< std::mutex > lock( camera->mutex );
+		if( session != camera->session || !camera->reader )
 			return S_OK;
 		if( frame )
 		{
-			shared->frame = frame;
-			shared->lastFrame = Clock::now();
-			++shared->serial;
+			camera->Publish( frame );
 		}
 		if( FAILED( status ) || flags & ( MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM ) ||
-			FAILED( shared->reader->ReadSample( VIDEO, 0, nullptr, nullptr, nullptr, nullptr ) ) )
+			FAILED( camera->reader->ReadSample( VIDEO, 0, nullptr, nullptr, nullptr, nullptr ) ) )
 		{
-			shared->failed = true;
-			shared->wake.notify_all();
+			camera->failed = true;
+			camera->wake.notify_all();
 		}
 		return S_OK;
 	}
@@ -199,57 +192,48 @@ private:
 		return frame;
 	}
 
-	std::shared_ptr< Camera::Shared > shared;
+	Camera* const camera;
 	const uint64_t session;
 	std::atomic< ULONG > references{ 1 };
 };
 
-//Daftar kamera. Nomor slot tetap selama Resolume terbuka, walaupun kamera dicabut lalu dipasang lagi.
-static bool FindCamera( int slot, Com< IMFActivate >& result, std::string& name )
+static std::string DeviceText( IMFActivate* device, REFGUID key )
 {
-	static std::mutex mutex;
-	static std::vector< std::wstring > known;
-	std::lock_guard< std::mutex > lock( mutex );
+	WCHAR* value = nullptr;
+	UINT32 length = 0;
+	std::string out;
+	if( SUCCEEDED( device->GetAllocatedString( key, &value, &length ) ) )
+		out = ToUtf8( value );
+	CoTaskMemFree( value );
+	return out;
+}
 
+template< class Visit >
+static void ForEachCamera( Visit visit )
+{
 	Com< IMFAttributes > attributes;
 	IMFActivate** devices = nullptr;
 	UINT32 count = 0;
 	if( FAILED( MFCreateAttributes( attributes.Put(), 1 ) ) ||
 		FAILED( attributes->SetGUID( MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID ) ) ||
 		FAILED( MFEnumDeviceSources( attributes.Get(), &devices, &count ) ) )
-		return false;
-
-	auto text = []( IMFActivate* device, REFGUID key ) {
-		WCHAR* value = nullptr;
-		UINT32 length = 0;
-		std::wstring out;
-		if( SUCCEEDED( device->GetAllocatedString( key, &value, &length ) ) )
-			out = value;
-		CoTaskMemFree( value );
-		return out;
-	};
-	std::vector< std::wstring > links;
-	for( UINT32 i = 0; i < count; ++i )
-		links.push_back( text( devices[ i ], MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK ) );
-	//urut berdasarkan port, supaya nomornya sama tiap kali Resolume dibuka
-	std::vector< std::wstring > sorted = links;
-	std::sort( sorted.begin(), sorted.end() );
-	for( const std::wstring& link : sorted )
-		if( std::find( known.begin(), known.end(), link ) == known.end() )
-			known.push_back( link );
-
+		return;
 	for( UINT32 i = 0; i < count; ++i )
 	{
-		if( !result && slot < (int)known.size() && links[ i ] == known[ slot ] )
-		{
-			name = ToUtf8( text( devices[ i ], MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME ).c_str() );
-			*result.Put() = devices[ i ];
-		}
-		else
-			devices[ i ]->Release();
+		//id = alamat port, jadi urutannya sama tiap kali Resolume dibuka
+		visit( devices[ i ], DeviceText( devices[ i ], MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK ) );
+		devices[ i ]->Release();
 	}
 	CoTaskMemFree( devices );
-	return (bool)result;
+}
+
+std::vector< FoundInput > ScanCameras()
+{
+	std::vector< FoundInput > found;
+	ForEachCamera( [ & ]( IMFActivate* device, const std::string& id ) {
+		found.push_back( { id, DeviceText( device, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME ) } );
+	} );
+	return found;
 }
 
 //Pilih mode kamera: utamakan 1080p, lalu fps tertinggi sampai 60
@@ -312,24 +296,30 @@ struct Device
 	Com< IMFMediaSource > source;
 	Com< IMFSourceReader > reader;
 
-	bool Open( int slot, const std::shared_ptr< Camera::Shared >& shared )
+	bool Open( Camera* camera )
 	{
+		const std::string wanted = camera->id();
 		Com< IMFActivate > activate;
-		std::string name;
-		const bool found = FindCamera( slot, activate, name );
+		if( !wanted.empty() )
+			ForEachCamera( [ & ]( IMFActivate* device, const std::string& id ) {
+				if( id == wanted && !activate )
+				{
+					device->AddRef();
+					*activate.Put() = device;
+				}
+			} );
+		if( !activate )
+			return false;
 		uint64_t session;
 		{
-			std::lock_guard< std::mutex > lock( shared->mutex );
-			shared->name = name;
-			session = ++shared->session;
-			shared->failed = false;
+			std::lock_guard< std::mutex > lock( camera->mutex );
+			session = ++camera->session;
+			camera->failed = false;
 		}
-		if( !found )
-			return false;
 
 		Com< IMFAttributes > attributes;
 		VideoFrame layout;
-		ReaderCallback* callback = new ReaderCallback( shared, session );
+		ReaderCallback* callback = new ReaderCallback( camera, session );
 		const bool ok =
 			SUCCEEDED( activate->ActivateObject( __uuidof( IMFMediaSource ), (void**)source.Put() ) ) &&
 			SUCCEEDED( MFCreateAttributes( attributes.Put(), 3 ) ) &&
@@ -341,24 +331,24 @@ struct Device
 		callback->Release();
 		if( ok )
 		{
-			std::lock_guard< std::mutex > lock( shared->mutex );
-			shared->layout = layout;
-			shared->reader = reader.Get();
-			shared->lastFrame = Clock::now();
+			std::lock_guard< std::mutex > lock( camera->mutex );
+			camera->layout = layout;
+			camera->reader = reader.Get();
+			camera->lastFrame = Clock::now();
 			if( SUCCEEDED( reader->ReadSample( VIDEO, 0, nullptr, nullptr, nullptr, nullptr ) ) )
 				return true;
 		}
-		Close( shared );
+		Close( camera );
 		return false;
 	}
 
-	void Close( const std::shared_ptr< Camera::Shared >& shared )
+	void Close( Camera* camera )
 	{
 		{
-			std::lock_guard< std::mutex > lock( shared->mutex );
-			shared->reader = nullptr;
-			++shared->session;
-			shared->frame.reset();
+			std::lock_guard< std::mutex > lock( camera->mutex );
+			camera->reader = nullptr;
+			++camera->session;
+			camera->frame.reset();
 		}
 		reader.Reset();
 		if( source )
@@ -367,101 +357,56 @@ struct Device
 	}
 };
 
-Camera::Camera( int slot ) :
-	slot( slot ), shared( std::make_shared< Shared >() )
+bool StartMedia()
 {
+	if( FAILED( CoInitializeEx( nullptr, COINIT_MULTITHREADED ) ) )
+		return false;
+	if( SUCCEEDED( MFStartup( MF_VERSION, MFSTARTUP_LITE ) ) )
+		return true;
+	CoUninitialize();
+	return false;
 }
 
-Camera& Camera::Get( int slot )
+void StopMedia( bool started )
 {
-	//sengaja tidak pernah dihapus: thread kamera boleh hidup sampai Resolume ditutup
-	static Camera* cameras[ COUNT ] = { new Camera( 0 ), new Camera( 1 ), new Camera( 2 ), new Camera( 3 ) };
-	return *cameras[ slot ];
-}
-
-void Camera::Use()
-{
-	std::lock_guard< std::mutex > lock( shared->mutex );
-	shared->lastUse = Clock::now();
-	if( shared->running )
+	if( !started )
 		return;
-
-	//DLL tidak boleh dilepas selama thread masih berjalan
-	static const bool pinned = [] {
-		HMODULE module;
-		return GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-								   (LPCWSTR)&Camera::Get, &module ) != 0;
-	}();
-	if( !pinned )
-		return;
-	try
-	{
-		std::thread( [ this ] { Run(); } ).detach();
-		shared->running = true;
-	}
-	catch( ... )
-	{
-	}
+	MFShutdown();
+	CoUninitialize();
 }
 
 void Camera::Run()
 {
-	const bool com = SUCCEEDED( CoInitializeEx( nullptr, COINIT_MULTITHREADED ) );
-	const bool mf = SUCCEEDED( MFStartup( MF_VERSION, MFSTARTUP_LITE ) );
+	const bool media = StartMedia();
 	{
 		Device device;
 		bool open = false;
 		for( ;; )
 		{
 			if( !open )
-				open = mf && device.Open( slot, shared );
+				open = media && device.Open( this );
 
-			bool broken = false;
+			std::unique_lock< std::mutex > lock( mutex );
+			wake.wait_for( lock, std::chrono::milliseconds( open ? 250 : 500 ), [ & ] { return open && failed; } );
+			const bool idle = Idle();
+			if( open && ( idle || failed || Clock::now() - lastFrame > std::chrono::seconds( 8 ) ) )
 			{
-				std::unique_lock< std::mutex > lock( shared->mutex );
-				shared->wake.wait_for( lock, std::chrono::milliseconds( open ? 250 : 1000 ), [ & ] { return open && shared->failed; } );
-				const auto now = Clock::now();
-				broken = open && ( shared->failed || now - shared->lastFrame > std::chrono::seconds( 8 ) );
-				if( now - shared->lastUse > std::chrono::seconds( 10 ) )
-				{
-					if( !open )
-					{
-						shared->running = false;
-						break;
-					}
-					broken = true;//tidak dipakai lagi: tutup, lalu keluar di putaran berikutnya
-				}
-			}
-			if( broken )
-			{
-				device.Close( shared );
+				lock.unlock();
+				device.Close( this );
 				open = false;
-				std::lock_guard< std::mutex > lock( shared->mutex );
-				if( Clock::now() - shared->lastUse > std::chrono::seconds( 10 ) )
-				{
-					shared->running = false;
-					break;
-				}
+				lock.lock();
+			}
+			if( !open && Idle() )
+			{
+				running = false;
+				break;
 			}
 		}
 	}
-	if( mf )
-		MFShutdown();
-	if( com )
-		CoUninitialize();
+	StopMedia( media );
 }
 
-std::shared_ptr< const VideoFrame > Camera::Frame( uint64_t& serial )
+LiveInput* CreateCamera( std::function< std::string() > id )
 {
-	std::lock_guard< std::mutex > lock( shared->mutex );
-	serial = shared->serial;
-	if( !shared->frame || Clock::now() - shared->lastFrame > std::chrono::seconds( 3 ) )
-		return nullptr;
-	return shared->frame;
-}
-
-std::string Camera::Name()
-{
-	std::lock_guard< std::mutex > lock( shared->mutex );
-	return shared->name;
+	return new Camera( std::move( id ) );
 }

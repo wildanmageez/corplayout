@@ -10,17 +10,37 @@ static const bool IS_SOURCE = true;
 static const bool IS_SOURCE = false;
 #endif
 
-enum Param : FFUInt32 { PRESET, MARGIN, GAP, RADIUS, BORDER, SPEED, SRC_A, SRC_P, SRC_B, CLIP_SIZE, NUM_PARAMS };
+enum Param : FFUInt32
+{
+	PRESET, MARGIN, GAP, RADIUS, BORDER, SPEED, FRONT, KEEP_OPEN,
+	INTRO, INTRO_TIME, INTRO_DELAY, INTRO_REPLAY,
+	FIRST_ROLE
+};
+//pengaturan yang ada di tiap sumber
+enum Setting
+{
+	SOURCE, MODE, ZOOM, MOVE_X, MOVE_Y, MIRROR,
+	BOX_SCALE, BOX_WIDTH, BOX_HEIGHT, BOX_X, BOX_Y,
+	OPACITY, BRIGHTNESS, CONTRAST, SATURATION,
+	NUM_SETTINGS
+};
+static const unsigned int CLIP_SIZE = FIRST_ROLE + 3 * NUM_SETTINGS;//hanya di versi efek
+static const unsigned int NUM_PARAMS = CLIP_SIZE + 1;
+static unsigned int RoleParam( int role, int setting ) { return FIRST_ROLE + role * NUM_SETTINGS + setting; }
+
+enum Intro { INTRO_NONE, INTRO_FADE, INTRO_SIDES, INTRO_BOTTOM, INTRO_ZOOM, INTRO_CONTINUE, NUM_INTROS };
 
 //nilai pilihan sumber; jangan diubah urutannya karena tersimpan di komposisi
-enum Source { SOURCE_NONE, SOURCE_CLIP, SOURCE_CAMERA, SOURCE_SPOUT = SOURCE_CAMERA + Camera::COUNT, NUM_SOURCES = SOURCE_SPOUT + SpoutInput::COUNT };
+enum Source { SOURCE_NONE, SOURCE_CLIP, SOURCE_CAMERA, SOURCE_SPOUT = SOURCE_CAMERA + SLOTS, SOURCE_NDI = SOURCE_SPOUT + SLOTS, NUM_SOURCES = SOURCE_NDI + SLOTS };
+static InputKind KindOf( int source ) { return source >= SOURCE_NDI ? INPUT_NDI : source >= SOURCE_SPOUT ? INPUT_SPOUT : INPUT_CAMERA; }
+static int SlotOf( int source ) { return ( source - SOURCE_CAMERA ) % SLOTS; }
 
 static const char* const roleNames[] = { "Cam A", "Presentasi", "Cam B" };
 
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< CorpLayout >,
 	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "Corp Layout Src" : "Corp Layout",
-	2, 1, 1, 2,
+	2, 1, 1, 3,
 	IS_SOURCE ? FF_SOURCE : FF_EFFECT,
 	"Layout livecam dan presentasi untuk event",
 	"Corp Layout" );
@@ -36,7 +56,7 @@ void main()
 }
 )";
 
-//frame kamera -> RGB
+//frame kamera atau NDI -> RGB
 static const char convertCode[] = R"(#version 410 core
 uniform sampler2D Plane0, Plane1;
 uniform vec2 Visible;//ukuran gambar dalam piksel
@@ -53,11 +73,15 @@ void main()
 		return;
 	}
 	vec3 yuv;
-	yuv.x = texelFetch( Plane0, at, 0 ).r;
+	vec2 luma = texelFetch( Plane0, at, 0 ).rg;
+	yuv.x = Format == 3 ? luma.g : luma.r;
 	if( Format == 0 )
 		yuv.yz = texture( Plane1, pixel * 0.5 / vec2( textureSize( Plane1, 0 ) ) ).rg;
 	else
-		yuv.yz = texture( Plane1, pixel * vec2( 0.5, 1.0 ) / vec2( textureSize( Plane1, 0 ) ) ).ga;
+	{
+		vec4 pair4 = texture( Plane1, pixel * vec2( 0.5, 1.0 ) / vec2( textureSize( Plane1, 0 ) ) );
+		yuv.yz = Format == 3 ? pair4.rb : pair4.ga;
+	}
 	yuv -= vec3( FullRange == 1 ? 0.0 : 16.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0 );
 	if( FullRange == 0 )
 		yuv *= vec3( 255.0 / 219.0, 255.0 / 224.0, 255.0 / 224.0 );
@@ -77,6 +101,10 @@ uniform int HasClip;
 uniform ivec3 Kind;//0 warna, 1 clip, 2 kamera atau Spout, 3 tidak ada sinyal
 uniform vec3 Aspect;
 uniform vec2 ClipSize;//bagian clip yang berisi gambar
+uniform ivec3 Mode;//0 penuh, 1 utuh, 2 tarik
+uniform vec4 View[ 3 ];//zoom, geser x, geser y, cermin
+uniform vec3 Color[ 3 ];//brightness, contrast, saturation
+uniform int Front;
 in vec2 uv;
 out vec4 fragColor;
 
@@ -95,13 +123,18 @@ vec4 drawBox( vec4 base, vec4 box, int role, sampler2D tex, vec3 placeholder )
 	vec4 content = vec4( kind == 3 ? vec3( 0.06 ) : placeholder, 1.0 );
 	if( kind == 1 || kind == 2 )
 	{
+		vec4 view = View[ role ];
 		float ratio = halfSize.x / halfSize.y / Aspect[ role ];
-		vec2 local = p / ( halfSize * 2.0 );
-		//kamera dipotong supaya penuh, presentasi diperkecil supaya slide tidak terpotong
-		if( ( ratio < 1.0 ) != ( role == 1 ) )
-			local.x *= ratio;
-		else
-			local.y /= ratio;
+		vec2 local = ( p / ( halfSize * 2.0 ) - view.yz ) / view.x;
+		local.x *= view.w;
+		//penuh = dipotong supaya kotak terisi, utuh = diperkecil supaya tidak ada yang terpotong
+		if( Mode[ role ] < 2 )
+		{
+			if( ( ratio < 1.0 ) != ( Mode[ role ] == 1 ) )
+				local.x *= ratio;
+			else
+				local.y /= ratio;
+		}
 		if( kind == 1 )
 		{
 			vec2 limit = ClipSize * 0.5 - 1.0 / Size;
@@ -112,6 +145,13 @@ vec4 drawBox( vec4 base, vec4 box, int role, sampler2D tex, vec3 placeholder )
 		//toleransi satu piksel supaya sumber 16:9 tidak bergaris hitam di tepi
 		if( any( greaterThan( abs( local ) - 0.5, 1.0 / ( halfSize * 2.0 ) ) ) )
 			content = vec4( 0.0, 0.0, 0.0, 1.0 );
+		else if( content.a > 0.0 )
+		{
+			vec3 rgb = content.rgb / content.a;
+			rgb = mix( vec3( dot( rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), rgb, Color[ role ].z );
+			rgb = ( rgb - 0.5 ) * Color[ role ].y + 0.5 + Color[ role ].x;
+			content.rgb = clamp( rgb, 0.0, 1.0 ) * content.a;
+		}
 	}
 	float edge = smoothstep( -1.0, 0.0, d + Border * Size.y );
 	if( Border > 0.0 )
@@ -121,58 +161,143 @@ vec4 drawBox( vec4 base, vec4 box, int role, sampler2D tex, vec3 placeholder )
 	return mix( base, content, mask );
 }
 
+vec4 drawRole( vec4 base, int role )
+{
+	if( role == 0 )
+		return drawBox( base, BoxA, 0, TexA, vec3( 0.15, 0.35, 0.7 ) );
+	if( role == 1 )
+		return drawBox( base, BoxP, 1, TexP, vec3( 0.7, 0.15, 0.15 ) );
+	return drawBox( base, BoxB, 2, TexB, vec3( 0.15, 0.55, 0.3 ) );
+}
+
 void main()
 {
 	//latar = clip; versi source transparan supaya layer bawah terlihat
 	vec4 color = HasClip == 1 ? texture( InputTexture, uv * MaxUV ) : vec4( 0.0 );
-	color = drawBox( color, BoxA, 0, TexA, vec3( 0.15, 0.35, 0.7 ) );
-	color = drawBox( color, BoxP, 1, TexP, vec3( 0.7, 0.15, 0.15 ) );
-	color = drawBox( color, BoxB, 2, TexB, vec3( 0.15, 0.55, 0.3 ) );
+	for( int role = 0; role < 3; ++role )
+		if( role != Front )
+			color = drawRole( color, role );
+	color = drawRole( color, Front );
 	fragColor = color;
 }
 )";
 
 CorpLayout::CorpLayout() :
-	values{ 0.0f, 0.3f, 0.2f, 0.2f, 0.15f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f },
+	values( NUM_PARAMS, 0.0f ),
 	box{}
 {
 	SetMinInputs( IS_SOURCE ? 0 : 1 );
 	SetMaxInputs( IS_SOURCE ? 0 : 1 );
 
-	const char* names[] = { "A + Presentasi + B", "A + Presentasi", "Presentasi + B",
-							"A + B", "Full Presentasi", "Full Cam A", "Full Cam B" };
-	SetOptionParamInfo( PRESET, "Preset", 7, 0.0f );
-	for( unsigned int i = 0; i < 7; ++i )
-		SetParamElementInfo( PRESET, i, names[ i ], (float)i );
+	AddOption( PRESET, "Preset", { "A + Presentasi + B", "A + Presentasi", "Presentasi + B", "A + B", "Full Presentasi", "Full Cam A", "Full Cam B" }, 0.0f, "Layout" );
+	AddRange( MARGIN, "Margin", 0.3f, 0.0f, 1.0f, "Layout" );
+	AddRange( GAP, "Gap", 0.2f, 0.0f, 1.0f, "Layout" );
+	AddRange( RADIUS, "Corner Radius", 0.2f, 0.0f, 1.0f, "Layout" );
+	AddRange( BORDER, "Border", 0.15f, 0.0f, 1.0f, "Layout" );
+	AddRange( SPEED, "Transition Speed", 0.5f, 0.0f, 1.0f, "Layout" );
+	AddOption( FRONT, "Kotak Paling Depan", { roleNames[ 0 ], roleNames[ 1 ], roleNames[ 2 ] }, 1.0f, "Layout" );
+	SetParamInfo( KEEP_OPEN, "Kamera Selalu Siap", FF_TYPE_BOOLEAN, true );
+	SetParamGroup( KEEP_OPEN, "Layout" );
+	values[ KEEP_OPEN ] = 1.0f;
 
-	SetParamInfo( MARGIN, "Margin", FF_TYPE_STANDARD, values[ MARGIN ] );
-	SetParamInfo( GAP, "Gap", FF_TYPE_STANDARD, values[ GAP ] );
-	SetParamInfo( RADIUS, "Corner Radius", FF_TYPE_STANDARD, values[ RADIUS ] );
-	SetParamInfo( BORDER, "Border", FF_TYPE_STANDARD, values[ BORDER ] );
-	SetParamInfo( SPEED, "Transition Speed", FF_TYPE_STANDARD, values[ SPEED ] );
+	AddOption( INTRO, "Transisi Masuk", { "Tanpa", "Fade", "Geser dari Samping", "Geser dari Bawah", "Zoom", "Lanjut dari Layout Sebelumnya" }, INTRO_FADE, "Transisi Masuk" );
+	AddRange( INTRO_TIME, "Durasi Transisi (detik)", 0.8f, 0.1f, 5.0f, "Transisi Masuk" );
+	AddRange( INTRO_DELAY, "Jeda Antar Kotak (detik)", 0.1f, 0.0f, 1.0f, "Transisi Masuk" );
+	SetParamInfo( INTRO_REPLAY, "Putar Ulang Transisi", FF_TYPE_EVENT, false );
+	SetParamGroup( INTRO_REPLAY, "Transisi Masuk" );
 
-	for( unsigned int role = 0; role < 3; ++role )
+	for( int role = 0; role < 3; ++role )
 	{
-		SetOptionParamInfo( SRC_A + role, ( std::string( "Sumber " ) + roleNames[ role ] ).c_str(), IS_SOURCE ? NUM_SOURCES - 1 : NUM_SOURCES, 0.0f );
-		unsigned int element = 0;
-		for( int source = 0; source < NUM_SOURCES; ++source )
-		{
-			if( IS_SOURCE && source == SOURCE_CLIP )
-				continue;
-			const std::string name = source == SOURCE_NONE ? "Kosong (warna)" :
-				source == SOURCE_CLIP ? "Clip Ini" :
-				source < SOURCE_SPOUT ? "Kamera " + std::to_string( source - SOURCE_CAMERA + 1 ) :
-				"Spout " + std::to_string( source - SOURCE_SPOUT + 1 );
-			SetParamElementInfo( SRC_A + role, element++, name.c_str(), (float)source );
-		}
+		const char* const group = roleNames[ role ];
+		const std::string prefix = std::string( group ) + " ";
+		auto range = [ & ]( int setting, const char* name, float value, float min, float max ) {
+			AddRange( RoleParam( role, setting ), prefix + name, value, min, max, group );
+		};
+		AddOption( RoleParam( role, SOURCE ), std::string( "Sumber " ) + group, std::vector< std::string >( IS_SOURCE ? NUM_SOURCES - 1 : NUM_SOURCES ), 0.0f, group );
+		//kamera dipotong supaya penuh, slide presentasi jangan sampai terpotong
+		AddOption( RoleParam( role, MODE ), prefix + "Mode Gambar", { "Penuh (dipotong)", "Utuh", "Tarik" }, role == 1 ? 1.0f : 0.0f, group );
+		range( ZOOM, "Zoom Gambar", 1.0f, 0.2f, 3.0f );
+		range( MOVE_X, "Geser Gambar X", 0.0f, -1.0f, 1.0f );
+		range( MOVE_Y, "Geser Gambar Y", 0.0f, -1.0f, 1.0f );
+		SetParamInfo( RoleParam( role, MIRROR ), ( prefix + "Cermin" ).c_str(), FF_TYPE_BOOLEAN, false );
+		SetParamGroup( RoleParam( role, MIRROR ), group );
+		range( BOX_SCALE, "Scale Kotak", 1.0f, 0.2f, 3.0f );
+		range( BOX_WIDTH, "Lebar Kotak", 1.0f, 0.2f, 3.0f );
+		range( BOX_HEIGHT, "Tinggi Kotak", 1.0f, 0.2f, 3.0f );
+		range( BOX_X, "Posisi Kotak X", 0.0f, -1.0f, 1.0f );
+		range( BOX_Y, "Posisi Kotak Y", 0.0f, -1.0f, 1.0f );
+		range( OPACITY, "Opacity", 1.0f, 0.0f, 1.0f );
+		range( BRIGHTNESS, "Brightness", 0.0f, -1.0f, 1.0f );
+		range( CONTRAST, "Contrast", 1.0f, 0.0f, 2.0f );
+		range( SATURATION, "Saturation", 1.0f, 0.0f, 2.0f );
 	}
+	//harus sama dengan Auto Size di Resolume; video dianggap 16:9
 	if( !IS_SOURCE )
+		AddOption( CLIP_SIZE, "Auto Size Clip", { "Fit", "Stretch" }, 0.0f, "Layout" );
+
+	InputHub::Get().Touch();
+	InputHub::Get().WaitForNames();
+	UpdateSourceNames( false );
+}
+
+void CorpLayout::AddRange( unsigned int index, const std::string& name, float value, float min, float max, const char* group )
+{
+	SetParamInfo( index, name.c_str(), FF_TYPE_STANDARD, value );
+	//SetParamInfo membatasi nilai awal ke 0..1
+	if( ParamInfo* info = FindParamInfo( index ) )
+		info->defaultFloatVal = value;
+	SetParamRange( index, min, max );
+	SetParamGroup( index, group );
+	values[ index ] = value;
+}
+
+void CorpLayout::AddOption( unsigned int index, const std::string& name, const std::vector< std::string >& elements, float value, const char* group )
+{
+	SetOptionParamInfo( index, name.c_str(), (unsigned int)elements.size(), value );
+	for( unsigned int i = 0; i < elements.size(); ++i )
+		SetParamElementInfo( index, i, elements[ i ].c_str(), (float)i );
+	SetParamGroup( index, group );
+	values[ index ] = value;
+}
+
+//isi dropdown sumber dengan nama perangkat yang ditemukan
+void CorpLayout::UpdateSourceNames( bool raiseEvent )
+{
+	InputHub& hub = InputHub::Get();
+	const uint64_t version = hub.NamesVersion();
+	if( version == namesVersion )
+		return;
+	namesVersion = version;
+
+	static const char* const kinds[] = { "Kamera", "Spout", "NDI" };
+	std::vector< std::string > names;
+	std::vector< float > elementValues;
+	for( int source = 0; source < NUM_SOURCES; ++source )
 	{
-		//harus sama dengan Auto Size di Resolume; video dianggap 16:9
-		SetOptionParamInfo( CLIP_SIZE, "Auto Size Clip", 2, 0.0f );
-		SetParamElementInfo( CLIP_SIZE, 0, "Fit", 0.0f );
-		SetParamElementInfo( CLIP_SIZE, 1, "Stretch", 1.0f );
+		if( IS_SOURCE && source == SOURCE_CLIP )
+			continue;
+		if( source < SOURCE_CAMERA )
+			names.push_back( source == SOURCE_NONE ? "Kosong (warna)" : "Clip Ini" );
+		else
+		{
+			const std::string slot = std::string( kinds[ KindOf( source ) ] ) + " " + std::to_string( SlotOf( source ) + 1 );
+			const std::string device = hub.Name( KindOf( source ), SlotOf( source ) );
+			names.push_back( device.empty() ? slot + " (kosong)" : device + " [" + slot + "]" );
+		}
+		elementValues.push_back( (float)source );
 	}
+	for( int role = 0; role < 3; ++role )
+		SetParamElements( RoleParam( role, SOURCE ), names, elementValues, raiseEvent );
+}
+
+float CorpLayout::Get( int role, int setting ) const
+{
+	return values[ RoleParam( role, setting ) ];
+}
+
+int CorpLayout::Option( unsigned int index, int count ) const
+{
+	return std::min( std::max( (int)std::lround( values[ index ] ), 0 ), count - 1 );
 }
 
 FFResult CorpLayout::InitGL( const FFGLViewportStruct* vp )
@@ -197,14 +322,13 @@ static void SetupTexture( GLuint& texture )
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
 }
 
-//Unggah frame kamera terbaru dan ubah ke RGB. false = tidak ada sinyal.
-bool CorpLayout::UpdateCamera( int slot, GLuint hostFbo )
+//Unggah frame terbaru dan ubah ke RGB. false = tidak ada sinyal.
+bool CorpLayout::UpdateLive( LiveInput& input, LiveTexture& target, GLuint hostFbo )
 {
 	uint64_t serial = 0;
-	const std::shared_ptr< const VideoFrame > frame = Camera::Get( slot ).Frame( serial );
+	const std::shared_ptr< const VideoFrame > frame = input.Frame( serial );
 	if( !frame )
 		return false;
-	CameraTexture& target = cameras[ slot ];
 	if( target.rgba && target.serial == serial )
 		return true;
 	target.serial = serial;
@@ -237,6 +361,7 @@ bool CorpLayout::UpdateCamera( int slot, GLuint hostFbo )
 		upload( target.planes[ 1 ], GL_RG8, ( w + 1 ) / 2, ( h + 1 ) / 2, GL_RG, 2, data + (size_t)stride * frame->rows );
 		break;
 	case VideoFrame::YUY2:
+	case VideoFrame::UYVY:
 		upload( target.planes[ 0 ], GL_RG8, w, h, GL_RG, 2, data );
 		upload( target.planes[ 1 ], GL_RGBA8, ( w + 1 ) / 2, h, GL_RGBA, 4, data );
 		break;
@@ -287,48 +412,33 @@ bool CorpLayout::UpdateCamera( int slot, GLuint hostFbo )
 
 CorpLayout::Picture CorpLayout::GetPicture( int source, GLuint hostFbo )
 {
+	InputHub& hub = InputHub::Get();
+	const InputKind kind = KindOf( source );
+	const int slot = SlotOf( source );
 	Picture picture;
-	if( source >= SOURCE_SPOUT )
+	if( kind == INPUT_SPOUT )
 	{
-		std::unique_ptr< SpoutInput >& spout = spouts[ source - SOURCE_SPOUT ];
+		std::unique_ptr< SpoutInput >& spout = spouts[ slot ];
 		if( !spout )
-			spout.reset( new SpoutInput( source - SOURCE_SPOUT ) );
-		if( spout->Update( hostFbo ) )
+			spout.reset( new SpoutInput );
+		if( spout->Update( hub.Name( kind, slot ), hostFbo ) )
 			picture = { spout->Texture(), spout->Width(), spout->Height() };
+		return picture;
 	}
-	else if( source >= SOURCE_CAMERA )
-	{
-		const int slot = source - SOURCE_CAMERA;
-		Camera::Get( slot ).Use();
-		if( UpdateCamera( slot, hostFbo ) )
-			picture = { cameras[ slot ].rgba, cameras[ slot ].width, cameras[ slot ].height };
-	}
+	LiveInput& input = hub.Live( kind, slot );
+	LiveTexture& target = live[ kind ][ slot ];
+	input.Use( values[ KEEP_OPEN ] > 0.5f );
+	if( UpdateLive( input, target, hostFbo ) )
+		picture = { target.rgba, target.width, target.height };
 	return picture;
 }
 
-FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
+//Posisi tujuan tiap kotak dalam skala 0..1; alpha 0 = tidak ada di preset ini
+void CorpLayout::ComputeLayout( float w, float h, float target[ 3 ][ 5 ] ) const
 {
-	const FFGLTextureStruct* clip = IS_SOURCE || pGL->numInputTextures < 1 ? nullptr : pGL->inputTextures[ 0 ];
-	if( !IS_SOURCE && clip == nullptr )
-		return FF_FAIL;
-
-	GLint viewport[ 4 ];
-	glGetIntegerv( GL_VIEWPORT, viewport );
-	const float w = (float)viewport[ 2 ], h = (float)viewport[ 3 ];
-	if( w < 1.0f || h < 1.0f )
-		return FF_FAIL;
-
 	const float my = values[ MARGIN ] * 0.1f, mx = my * h / w;
 	const float gap = values[ GAP ] * 0.1f * h / w;
 	const float fullW = 1.0f - 2.0f * mx, fullH = 1.0f - 2.0f * my;
-
-	//target posisi tiap kotak; yang disembunyikan tetap di tempat terakhir lalu memudar
-	float target[ 3 ][ 5 ];
-	for( int i = 0; i < 3; ++i )
-	{
-		std::copy( box[ i ], box[ i ] + 5, target[ i ] );
-		target[ i ][ 4 ] = 0.0f;
-	}
 	auto place = [ & ]( int i, float x, float bw, float bh ) {
 		const float t[ 5 ] = { x, ( 1.0f - bh ) * 0.5f, bw, bh, 1.0f };
 		std::copy( t, t + 5, target[ i ] );
@@ -336,20 +446,27 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	const float side = 0.17f;
 	const float cam = 0.28f;
+	const float narrowest = 0.04f;//lebar minimum kotak kamera
 	//lebar presentasi 16:9 setinggi komposisi, dalam skala 0..1
 	const float pw169 = fullH * ( 16.0f / 9.0f ) * h / w;
 	const float toHeight = w / h * 9.0f / 16.0f;
-	const int preset = (int)std::lround( values[ PRESET ] );
+	const float scaleW = Get( 1, BOX_SCALE ) * Get( 1, BOX_WIDTH );
+	const float scaleH = Get( 1, BOX_SCALE ) * Get( 1, BOX_HEIGHT );
+	bool presentationSized = false;
+	const int preset = Option( PRESET, 7 );
 	switch( preset )
 	{
 	case 1:
 	case 2: {
+		//kalau presentasi dilebarkan, kamera otomatis menyempit
 		const bool camLeft = preset == 1;
-		const float pw = std::min( pw169, fullW - cam - gap );
-		const float ph = pw * toHeight;
+		const float base = std::min( pw169, fullW - cam - gap );
+		const float pw = std::min( base * scaleW, fullW - narrowest - gap );
+		const float ph = base * toHeight;
 		const float cw = fullW - pw - gap;
 		place( camLeft ? 0 : 2, camLeft ? mx : mx + pw + gap, cw, ph );
-		place( 1, camLeft ? mx + cw + gap : mx, pw, ph );
+		place( 1, camLeft ? mx + cw + gap : mx, pw, ph * scaleH );
+		presentationSized = true;
 		break;
 	}
 	case 3: {
@@ -367,42 +484,152 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	case 5: place( 0, mx, fullW, fullH ); break;
 	case 6: place( 2, mx, fullW, fullH ); break;
 	default: {
-		const float pw = std::min( pw169, fullW - 2.0f * ( side + gap ) );
-		const float ph = pw * toHeight;
+		const float base = std::min( pw169, fullW - 2.0f * ( side + gap ) );
+		const float pw = std::min( base * scaleW, fullW - 2.0f * ( narrowest + gap ) );
+		const float ph = base * toHeight;
 		const float sw = ( fullW - pw - 2.0f * gap ) * 0.5f;
 		place( 0, mx, sw, ph );
-		place( 1, mx + sw + gap, pw, ph );
+		place( 1, mx + sw + gap, pw, ph * scaleH );
 		place( 2, mx + sw + gap + pw + gap, sw, ph );
+		presentationSized = true;
 	}
 	}
 
+	for( int role = 0; role < 3; ++role )
+	{
+		float* const t = target[ role ];
+		if( t[ 4 ] <= 0.0f )
+			continue;
+		if( role != 1 || !presentationSized )
+		{
+			const float bw = t[ 2 ] * Get( role, BOX_SCALE ) * Get( role, BOX_WIDTH );
+			const float bh = t[ 3 ] * Get( role, BOX_SCALE ) * Get( role, BOX_HEIGHT );
+			t[ 0 ] += ( t[ 2 ] - bw ) * 0.5f;
+			t[ 1 ] += ( t[ 3 ] - bh ) * 0.5f;
+			t[ 2 ] = bw;
+			t[ 3 ] = bh;
+		}
+		t[ 0 ] += Get( role, BOX_X );
+		t[ 1 ] -= Get( role, BOX_Y );//positif = ke bawah, sama seperti Resolume
+		t[ 4 ] = Get( role, OPACITY );
+	}
+}
+
+//Gerakkan kotak ke tujuannya dan terapkan transisi masuk
+LayoutState CorpLayout::Animate( float w, float h )
+{
+	InputHub& hub = InputHub::Get();
 	const auto now = std::chrono::steady_clock::now();
 	const float dt = std::chrono::duration< float >( now - lastFrame ).count();
 	lastFrame = now;
-	const float rate = 2.0f + values[ SPEED ] * 18.0f;
-	const float k = firstFrame ? 1.0f : 1.0f - std::exp( -rate * dt );
+	//clip yang tidak tampil tidak dirender, jadi jeda panjang = clip baru saja diklik
+	const bool triggered = firstFrame || dt > 0.5f;
 	firstFrame = false;
+	if( triggered || replay )
+	{
+		introStart = now;
+		hasPrevious = triggered && hub.GetLayout( this, previous );
+		replay = false;
+	}
+
+	float target[ 3 ][ 5 ];
+	for( int i = 0; i < 3; ++i )
+	{
+		//yang disembunyikan tetap di tempat terakhir lalu memudar
+		std::copy( box[ i ], box[ i ] + 5, target[ i ] );
+		target[ i ][ 4 ] = 0.0f;
+	}
+	ComputeLayout( w, h, target );
+	const float rate = 2.0f + values[ SPEED ] * 18.0f;
+	const float k = triggered ? 1.0f : 1.0f - std::exp( -rate * dt );
+	LayoutState shown;
 	for( int i = 0; i < 3; ++i )
 	{
 		//kotak yang baru muncul langsung di posisinya
 		const bool appearing = box[ i ][ 4 ] < 0.01f;
 		for( int j = 0; j < 5; ++j )
 			box[ i ][ j ] += ( target[ i ][ j ] - box[ i ][ j ] ) * ( appearing && j < 4 ? 1.0f : k );
+		std::copy( box[ i ], box[ i ] + 5, shown.box[ i ] );
 	}
+
+	int intro = Option( INTRO, NUM_INTROS );
+	if( intro == INTRO_CONTINUE && !hasPrevious )
+		intro = INTRO_FADE;
+	const float elapsed = std::chrono::duration< float >( now - introStart ).count();
+	for( int i = 0; i < 3 && intro != INTRO_NONE; ++i )
+	{
+		const float delay = intro == INTRO_CONTINUE ? 0.0f : values[ INTRO_DELAY ] * i;
+		const float t = std::min( std::max( ( elapsed - delay ) / std::max( values[ INTRO_TIME ], 0.01f ), 0.0f ), 1.0f );
+		const float e = 1.0f - ( 1.0f - t ) * ( 1.0f - t ) * ( 1.0f - t );
+		if( t >= 1.0f )
+			continue;
+		float* const b = shown.box[ i ];
+		auto from = [ e ]( float start, float end ) { return start + ( end - start ) * e; };
+		switch( intro )
+		{
+		case INTRO_SIDES:
+			if( i == 1 )
+				b[ 1 ] = from( -b[ 3 ] - 0.05f, b[ 1 ] );
+			else
+				b[ 0 ] = from( i == 0 ? -b[ 2 ] - 0.05f : 1.05f, b[ 0 ] );
+			break;
+		case INTRO_BOTTOM:
+			b[ 1 ] = from( -b[ 3 ] - 0.05f, b[ 1 ] );
+			break;
+		case INTRO_ZOOM: {
+			const float scale = from( 0.6f, 1.0f );
+			b[ 0 ] += b[ 2 ] * ( 1.0f - scale ) * 0.5f;
+			b[ 1 ] += b[ 3 ] * ( 1.0f - scale ) * 0.5f;
+			b[ 2 ] *= scale;
+			b[ 3 ] *= scale;
+			b[ 4 ] *= e;
+			break;
+		}
+		case INTRO_CONTINUE: {
+			const float* const old = previous.box[ i ];
+			const bool wasShown = old[ 4 ] > 0.01f, isShown = b[ 4 ] > 0.01f;
+			for( int j = 0; j < 4 && wasShown; ++j )
+				b[ j ] = isShown ? from( old[ j ], b[ j ] ) : old[ j ];
+			b[ 4 ] = from( old[ 4 ], b[ 4 ] );
+			break;
+		}
+		default: b[ 4 ] *= e;
+		}
+	}
+	hub.PutLayout( this, shown );
+	return shown;
+}
+
+FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
+{
+	const FFGLTextureStruct* clip = IS_SOURCE || pGL->numInputTextures < 1 ? nullptr : pGL->inputTextures[ 0 ];
+	if( !IS_SOURCE && clip == nullptr )
+		return FF_FAIL;
+
+	GLint viewport[ 4 ];
+	glGetIntegerv( GL_VIEWPORT, viewport );
+	const float w = (float)viewport[ 2 ], h = (float)viewport[ 3 ];
+	if( w < 1.0f || h < 1.0f )
+		return FF_FAIL;
+
+	InputHub& hub = InputHub::Get();
+	hub.Touch();
+	UpdateSourceNames( true );
+	const LayoutState shown = Animate( w, h );
 
 	//ambil gambar tiap sumber sekali saja, walaupun dipakai di beberapa kotak
 	Picture pictures[ NUM_SOURCES ];
 	bool fetched[ NUM_SOURCES ] = {};
 	Picture picture[ 3 ];
-	int kind[ 3 ];
-	float aspect[ 3 ];
+	int kind[ 3 ], mode[ 3 ];
+	float aspect[ 3 ], view[ 3 ][ 4 ], color[ 3 ][ 3 ];
 	const float video = 16.0f / 9.0f, screen = w / h;
 	for( int role = 0; role < 3; ++role )
 	{
-		const int source = std::min( std::max( (int)std::lround( values[ SRC_A + role ] ), 0 ), NUM_SOURCES - 1 );
+		const int source = Option( RoleParam( role, SOURCE ), NUM_SOURCES );
 		std::string status;
 		aspect[ role ] = video;
-		if( source == SOURCE_NONE || source == SOURCE_CLIP )
+		if( source < SOURCE_CAMERA )
 			kind[ role ] = source == SOURCE_CLIP && clip ? 1 : 0;
 		else
 		{
@@ -413,11 +640,22 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			kind[ role ] = picture[ role ].texture ? 2 : 3;
 			if( picture[ role ].texture )
 				aspect[ role ] = (float)picture[ role ].width / picture[ role ].height;
-			const std::string name = source >= SOURCE_SPOUT ? spouts[ source - SOURCE_SPOUT ]->Name() : Camera::Get( source - SOURCE_CAMERA ).Name();
-			status = name.empty() ? ": tidak ditemukan" : ": " + name + ( picture[ role ].texture ? "" : " (tidak ada sinyal)" );
+			else if( KindOf( source ) == INPUT_NDI && !hub.NdiAvailable() )
+				status = ": NDI Runtime tidak ada";
+			else
+				status = hub.Name( KindOf( source ), SlotOf( source ) ).empty() ? ": tidak ditemukan" : ": tidak ada sinyal";
 		}
-		//nama perangkat tampil di judul parameter
-		SetParamDisplayName( SRC_A + role, "Sumber " + std::string( roleNames[ role ] ) + status, true );
+		//masalah sinyal tampil di judul parameter
+		SetParamDisplayName( RoleParam( role, SOURCE ), "Sumber " + std::string( roleNames[ role ] ) + status, true );
+
+		mode[ role ] = Option( RoleParam( role, MODE ), 3 );
+		view[ role ][ 0 ] = std::max( Get( role, ZOOM ), 0.01f );
+		view[ role ][ 1 ] = Get( role, MOVE_X );
+		view[ role ][ 2 ] = -Get( role, MOVE_Y );
+		view[ role ][ 3 ] = Get( role, MIRROR ) > 0.5f ? -1.0f : 1.0f;
+		color[ role ][ 0 ] = Get( role, BRIGHTNESS );
+		color[ role ][ 1 ] = Get( role, CONTRAST );
+		color[ role ][ 2 ] = Get( role, SATURATION );
 	}
 	const bool fit = values[ CLIP_SIZE ] < 0.5f;
 
@@ -441,14 +679,18 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	}
 	shader.Set( "HasClip", clip ? 1 : 0 );
-	glUniform3i( shader.FindUniform( "Kind" ), kind[ 0 ], kind[ 1 ], kind[ 2 ] );
+	glUniform3iv( shader.FindUniform( "Kind" ), 1, kind );
+	glUniform3iv( shader.FindUniform( "Mode" ), 1, mode );
+	glUniform4fv( shader.FindUniform( "View" ), 3, view[ 0 ] );
+	glUniform3fv( shader.FindUniform( "Color" ), 3, color[ 0 ] );
+	shader.Set( "Front", Option( FRONT, 3 ) );
 	shader.Set( "Aspect", aspect[ 0 ], aspect[ 1 ], aspect[ 2 ] );
 	shader.Set( "ClipSize", fit ? std::min( video / screen, 1.0f ) : 1.0f, fit ? std::min( screen / video, 1.0f ) : 1.0f );
 	shader.Set( "Size", w, h );
-	shader.Set( "BoxA", box[ 0 ][ 0 ], box[ 0 ][ 1 ], box[ 0 ][ 2 ], box[ 0 ][ 3 ] );
-	shader.Set( "BoxP", box[ 1 ][ 0 ], box[ 1 ][ 1 ], box[ 1 ][ 2 ], box[ 1 ][ 3 ] );
-	shader.Set( "BoxB", box[ 2 ][ 0 ], box[ 2 ][ 1 ], box[ 2 ][ 2 ], box[ 2 ][ 3 ] );
-	shader.Set( "Alpha", box[ 0 ][ 4 ], box[ 1 ][ 4 ], box[ 2 ][ 4 ] );
+	const char* const boxes[] = { "BoxA", "BoxP", "BoxB" };
+	for( int role = 0; role < 3; ++role )
+		glUniform4fv( shader.FindUniform( boxes[ role ] ), 1, shown.box[ role ] );
+	shader.Set( "Alpha", shown.box[ 0 ][ 4 ], shown.box[ 1 ][ 4 ], shown.box[ 2 ][ 4 ] );
 	shader.Set( "Radius", values[ RADIUS ] * 0.15f );
 	shader.Set( "Border", values[ BORDER ] * 0.02f );
 	quad.Draw();
@@ -457,14 +699,15 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 FFResult CorpLayout::DeInitGL()
 {
-	for( CameraTexture& camera : cameras )
-	{
-		glDeleteTextures( 2, camera.planes );
-		glDeleteTextures( 1, &camera.rgba );
-		if( camera.fbo )
-			glDeleteFramebuffers( 1, &camera.fbo );
-		camera = CameraTexture();
-	}
+	for( auto& kind : live )
+		for( LiveTexture& target : kind )
+		{
+			glDeleteTextures( 2, target.planes );
+			glDeleteTextures( 1, &target.rgba );
+			if( target.fbo )
+				glDeleteFramebuffers( 1, &target.fbo );
+			target = LiveTexture();
+		}
 	for( std::unique_ptr< SpoutInput >& spout : spouts )
 	{
 		if( spout )
@@ -481,6 +724,8 @@ FFResult CorpLayout::SetFloatParameter( unsigned int index, float value )
 {
 	if( index >= NUM_PARAMS )
 		return FF_FAIL;
+	if( index == INTRO_REPLAY && value > 0.5f && values[ index ] <= 0.5f )
+		replay = true;
 	values[ index ] = value;
 	return FF_SUCCESS;
 }

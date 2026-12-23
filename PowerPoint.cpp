@@ -106,7 +106,7 @@ std::string ExportSlides( IDispatch* app, bool wasRunning, const std::wstring& s
 		Value deck;
 		//ReadOnly, Untitled, tanpa jendela
 		if( FAILED( Call( presentations.Object(), L"Open", { source, YES, NO, NO }, &deck ) ) || !deck.Object() )
-			error = "PPT tidak bisa dibuka";
+			error = "Can't open PPT";
 		else
 		{
 			//slide yang disembunyikan tidak ikut, sama seperti slideshow. Yang diubah hanya salinan.
@@ -132,9 +132,9 @@ std::string ExportSlides( IDispatch* app, bool wasRunning, const std::wstring& s
 				}
 			}
 			if( total == 0 )
-				error = "PPT kosong";
+				error = "PPT is empty";
 			else if( FAILED( Call( deck.Object(), L"SaveAs", { pdf, AS_PDF, NO } ) ) )
-				error = "PPT gagal jadi PDF";
+				error = "PPT convert fail";
 			Invoke( deck.Object(), DISPATCH_PROPERTYPUT, L"Saved", { YES }, nullptr );
 			Call( deck.Object(), L"Close" );
 		}
@@ -157,14 +157,14 @@ std::string PowerPointToPdf( const std::wstring& source, const std::wstring& pdf
 {
 	CLSID id;
 	if( FAILED( CLSIDFromProgID( L"PowerPoint.Application", &id ) ) )
-		return "PowerPoint tidak ada";
+		return "No PowerPoint";
 	IUnknown* running = nullptr;
 	const bool wasRunning = SUCCEEDED( GetActiveObject( id, nullptr, &running ) ) && running;
 	if( running )
 		running->Release();
 	IDispatch* app = nullptr;
 	if( FAILED( CoCreateInstance( id, nullptr, CLSCTX_LOCAL_SERVER, IID_IDispatch, (void**)&app ) ) || !app )
-		return "PowerPoint gagal jalan";
+		return "PowerPoint error";
 	const std::string error = ExportSlides( app, wasRunning, source, pdf );
 	app->Release();
 	return error;

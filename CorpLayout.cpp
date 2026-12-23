@@ -43,14 +43,16 @@ enum Source { SOURCE_NONE, SOURCE_CLIP, SOURCE_CAMERA, SOURCE_SPOUT = SOURCE_CAM
 static InputKind KindOf( int source ) { return source >= SOURCE_NDI ? INPUT_NDI : source >= SOURCE_SPOUT ? INPUT_SPOUT : INPUT_CAMERA; }
 static int SlotOf( int source ) { return ( source - SOURCE_CAMERA ) % SLOTS; }
 
+//roleNames dipakai di nama asli parameter, yang tidak boleh berubah supaya komposisi lama tetap terbaca
 static const char* const roleNames[] = { "Cam A", "Presentasi", "Cam B" };
+static const char* const roleLabels[] = { "Cam A", "Presentation", "Cam B" };
 
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< CorpLayout >,
 	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "WMGZ_Layouter" : "WMGZ_LayouterFX",
 	2, 1, 1, 8,
 	IS_SOURCE ? FF_SOURCE : FF_EFFECT,
-	"Layout livecam dan presentasi untuk event. Built by WMGZ",
+	"Live camera and presentation layouts for events. Built by WMGZ",
 	"WMGZ_Layouter" );
 
 static const char vertexCode[] = R"(#version 410 core
@@ -202,34 +204,34 @@ CorpLayout::CorpLayout() :
 	SetMinInputs( IS_SOURCE ? 0 : 1 );
 	SetMaxInputs( IS_SOURCE ? 0 : 1 );
 
-	AddOption( PRESET, "Preset", { "A + Presentasi + B", "A + Presentasi", "Presentasi + B", "A + B", "Full Presentasi", "Full Cam A", "Full Cam B" }, 0.0f, "Layout" );
+	AddOption( PRESET, "Preset", { "A + Presentation + B", "A + Presentation", "Presentation + B", "A + B", "Full Presentation", "Full Cam A", "Full Cam B" }, 0.0f, "Layout" );
 	AddRange( MARGIN, "Margin", 0.3f, 0.0f, 1.0f, "Layout" );
 	AddRange( GAP, "Gap", 0.2f, 0.0f, 1.0f, "Layout" );
 	AddRange( RADIUS, "Corner Radius", 0.2f, 0.0f, 1.0f, "Layout" );
 	AddRange( BORDER, "Border", 0.15f, 0.0f, 1.0f, "Layout" );
 	AddRange( SPEED, "Transition Speed", 0.5f, 0.0f, 1.0f, "Layout" );
-	AddOption( FRONT, "Kotak Paling Depan", { roleNames[ 0 ], roleNames[ 1 ], roleNames[ 2 ] }, 1.0f, "Layout" );
+	AddOption( FRONT, "Kotak Paling Depan", { roleLabels[ 0 ], roleLabels[ 1 ], roleLabels[ 2 ] }, 1.0f, "Layout" );
 	SetParamInfo( KEEP_OPEN, "Kamera Selalu Siap", FF_TYPE_BOOLEAN, true );
 	SetParamGroup( KEEP_OPEN, "Layout" );
 	values[ KEEP_OPEN ] = 1.0f;
 
-	AddOption( INTRO, "Transisi Masuk", { "Tanpa", "Fade", "Geser dari Samping", "Geser dari Bawah", "Zoom", "Lanjut dari Layout Sebelumnya" }, INTRO_FADE, "Transisi Masuk" );
-	AddRange( INTRO_TIME, "Durasi Transisi (detik)", 0.8f, 0.1f, 5.0f, "Transisi Masuk" );
-	AddRange( INTRO_DELAY, "Jeda Antar Kotak (detik)", 0.1f, 0.0f, 1.0f, "Transisi Masuk" );
+	AddOption( INTRO, "Transisi Masuk", { "None", "Fade", "Slide from Sides", "Slide from Bottom", "Zoom", "Continue from Previous Layout" }, INTRO_FADE, "Intro Transition" );
+	AddRange( INTRO_TIME, "Durasi Transisi (detik)", 0.8f, 0.1f, 5.0f, "Intro Transition" );
+	AddRange( INTRO_DELAY, "Jeda Antar Kotak (detik)", 0.1f, 0.0f, 1.0f, "Intro Transition" );
 	SetParamInfo( INTRO_REPLAY, "Putar Ulang Transisi", FF_TYPE_EVENT, false );
-	SetParamGroup( INTRO_REPLAY, "Transisi Masuk" );
+	SetParamGroup( INTRO_REPLAY, "Intro Transition" );
 
 	for( int role = 0; role < 3; ++role )
 	{
-		const char* const group = roleNames[ role ];
+		const char* const group = roleLabels[ role ];
 		//Resolume memotong nama parameter jadi 16 huruf. Nama yang jadi kembar setelah dipotong bisa membuat
 		//Resolume crash saat dibuka, jadi 16 huruf pertama tiap nama harus unik.
-		const std::string prefix = std::string( group ) + " ";
+		const std::string prefix = std::string( roleNames[ role ] ) + " ";
 		const std::string suffix = role == 1 ? " Pres" : " " + prefix.substr( 0, 5 );
 		auto range = [ & ]( int setting, const std::string& name, float value, float min, float max ) {
 			AddRange( RoleParam( role, setting ), name, value, min, max, group );
 		};
-		AddOption( RoleParam( role, SOURCE ), std::string( "Sumber " ) + group, std::vector< std::string >( IS_SOURCE ? NUM_SOURCES - 1 : NUM_SOURCES ), 0.0f, group );
+		AddOption( RoleParam( role, SOURCE ), std::string( "Sumber " ) + roleNames[ role ], std::vector< std::string >( IS_SOURCE ? NUM_SOURCES - 1 : NUM_SOURCES ), 0.0f, group );
 		SetFileParamInfo( RoleParam( role, FILE_PATH ), ( prefix + "File" ).c_str(),
 						  { "jpg", "jpeg", "png", "bmp", "tif", "tiff", "gif", "webp", "heic", "mp4", "mov", "m4v", "wmv", "avi", "mkv" }, "" );
 		SetParamGroup( RoleParam( role, FILE_PATH ), group );
@@ -239,13 +241,13 @@ CorpLayout::CorpLayout() :
 			values[ RoleParam( role, setting ) ] = value ? 1.0f : 0.0f;
 		};
 		AddOption( RoleParam( role, FILE_TRANSPORT ), "Player" + suffix, { "Play", "Pause", "Stop" }, 0.0f, group );
-		AddOption( RoleParam( role, FILE_LOOP ), "Ulang" + suffix, { "Loop", "Sekali" }, 0.0f, group );
+		AddOption( RoleParam( role, FILE_LOOP ), "Ulang" + suffix, { "Loop", "Once" }, 0.0f, group );
 		range( FILE_POSITION, "Posisi" + suffix, 0.0f, 0.0f, 1.0f );
 		range( FILE_SPEED, "Speed" + suffix, 1.0f, 0.25f, 2.0f );
 		toggle( FILE_FROM_START, "Restart" + suffix, FF_TYPE_BOOLEAN, true );
 		ShowFileControls( role, false, false );
 		//kamera dipotong supaya penuh, slide presentasi jangan sampai terpotong
-		AddOption( RoleParam( role, MODE ), prefix + "Mode Gambar", { "Penuh (dipotong)", "Utuh", "Tarik" }, role == 1 ? 1.0f : 0.0f, group );
+		AddOption( RoleParam( role, MODE ), prefix + "Mode Gambar", { "Fill (cropped)", "Fit", "Stretch" }, role == 1 ? 1.0f : 0.0f, group );
 		range( ZOOM, prefix + "Zoom Gambar", 1.0f, 0.2f, 3.0f );
 		range( MOVE_X, "Geser X" + suffix, 0.0f, -1.0f, 1.0f );
 		range( MOVE_Y, "Geser Y" + suffix, 0.0f, -1.0f, 1.0f );
@@ -263,20 +265,20 @@ CorpLayout::CorpLayout() :
 	//Nama asli harus unik karena dipakai untuk menyimpan komposisi. Yang tampil cukup yang pendek.
 	//Tanpa event, karena SDK meminta event tidak dikirim saat plugin baru dibuat.
 	static const char* const labels[ NUM_SETTINGS ] = {
-		"Sumber", "File", "Player", "Ulang", "Posisi", "Speed", "Auto Restart",
-		"Mode", "Zoom", "Geser X", "Geser Y", "Mirror",
-		"Scale Kotak", "Lebar Kotak", "Tinggi Kotak", "Kotak X", "Kotak Y",
+		"Source", "File", "Player", "Repeat", "Position", "Speed", "Auto Restart",
+		"Mode", "Zoom", "Move X", "Move Y", "Mirror",
+		"Box Scale", "Box Width", "Box Height", "Box X", "Box Y",
 		"Opacity", "Brightness", "Contrast", "Saturation" };
 	for( int role = 0; role < 3; ++role )
 		for( int setting = 0; setting < NUM_SETTINGS; ++setting )
 			SetParamDisplayName( RoleParam( role, setting ), labels[ setting ], false );
-	SetParamDisplayName( SPEED, "Speed Layout", false );
-	SetParamDisplayName( FRONT, "Paling Depan", false );
-	SetParamDisplayName( KEEP_OPEN, "Kamera Siap", false );
-	SetParamDisplayName( INTRO, "Jenis", false );
-	SetParamDisplayName( INTRO_TIME, "Durasi (s)", false );
-	SetParamDisplayName( INTRO_DELAY, "Jeda (s)", false );
-	SetParamDisplayName( INTRO_REPLAY, "Tes", false );
+	SetParamDisplayName( SPEED, "Layout Speed", false );
+	SetParamDisplayName( FRONT, "Front Box", false );
+	SetParamDisplayName( KEEP_OPEN, "Keep Cams Ready", false );
+	SetParamDisplayName( INTRO, "Type", false );
+	SetParamDisplayName( INTRO_TIME, "Duration (s)", false );
+	SetParamDisplayName( INTRO_DELAY, "Delay (s)", false );
+	SetParamDisplayName( INTRO_REPLAY, "Test", false );
 
 	//harus sama dengan Auto Size di Resolume; video dianggap 16:9
 	if( !IS_SOURCE )
@@ -332,7 +334,7 @@ void CorpLayout::UpdateSourceNames( bool raiseEvent )
 		return;
 	namesVersion = version;
 
-	static const char* const kinds[] = { "Kamera", "Spout", "NDI" };
+	static const char* const kinds[] = { "Camera", "Spout", "NDI" };
 	std::vector< std::string > names;
 	std::vector< float > elementValues;
 	for( int source = 0; source < NUM_SOURCES; ++source )
@@ -340,16 +342,16 @@ void CorpLayout::UpdateSourceNames( bool raiseEvent )
 		if( IS_SOURCE && source == SOURCE_CLIP )
 			continue;
 		if( source < SOURCE_CAMERA )
-			names.push_back( source == SOURCE_NONE ? "Kosong (warna)" : "Clip Ini" );
+			names.push_back( source == SOURCE_NONE ? "Empty (color)" : "This Clip" );
 		else if( source == SOURCE_FILE )
-			names.push_back( "File Foto/Video" );
+			names.push_back( "Photo/Video File" );
 		else if( source >= SOURCE_LAYER )
 			names.push_back( "Layer " + std::to_string( source - SOURCE_LAYER + 1 ) + " (WMGZ_KirimLayer)" );
 		else
 		{
 			const std::string slot = std::string( kinds[ KindOf( source ) ] ) + " " + std::to_string( SlotOf( source ) + 1 );
 			const std::string device = hub.Name( KindOf( source ), SlotOf( source ) );
-			names.push_back( device.empty() ? slot + " (kosong)" : device + " [" + slot + "]" );
+			names.push_back( device.empty() ? slot + " (empty)" : device + " [" + slot + "]" );
 		}
 		elementValues.push_back( (float)source );
 	}
@@ -748,7 +750,7 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	for( int role = 0; role < 3; ++role )
 	{
 		const int source = Option( RoleParam( role, SOURCE ), NUM_SOURCES );
-		const char* status = "Sumber";
+		const char* status = "Source";
 		std::unique_lock< std::mutex > lock( filesMutex, std::defer_lock );
 		if( source == SOURCE_FILE )
 			lock.lock();
@@ -767,7 +769,7 @@ FFResult CorpLayout::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			if( picture[ role ].texture )
 				aspect[ role ] = picture[ role ].aspect;
 			else if( source == SOURCE_FILE )
-				status = !files[ role ].media ? "Pilih File" : files[ role ].media->Failed() ? "File Error" : "Memuat...";
+				status = !files[ role ].media ? "Choose File" : files[ role ].media->Failed() ? "File Error" : "Loading...";
 			else if( source >= SOURCE_LAYER )
 				status = "No Sender";
 			else if( KindOf( source ) == INPUT_NDI && !hub.NdiAvailable() )

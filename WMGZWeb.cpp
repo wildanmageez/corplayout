@@ -88,25 +88,25 @@ public:
 		//Resolume memotong nama parameter jadi 16 huruf. 16 huruf pertama tiap nama harus unik,
 		//kalau tidak Resolume bisa crash saat dibuka.
 		SetParamInfo( LINK, "Link", FF_TYPE_TEXT, "" );
-		SetParamInfo( CONTROL, "Jendela Kontrol", FF_TYPE_EVENT, false );
-		SetParamInfo( HOME, "Ke Link Awal", FF_TYPE_EVENT, false );
+		SetParamInfo( CONTROL, "Control Window", FF_TYPE_EVENT, false );
+		SetParamInfo( HOME, "Home", FF_TYPE_EVENT, false );
 		SetParamInfo( BACK, "Back", FF_TYPE_EVENT, false );
 		SetParamInfo( FORWARD, "Forward", FF_TYPE_EVENT, false );
 		SetParamInfo( RELOAD, "Reload", FF_TYPE_EVENT, false );
-		SetParamInfo( SCROLL, "Posisi Scroll", FF_TYPE_STANDARD, values[ SCROLL ] );
-		SetParamInfo( SCROLL_DOWN, "Scroll Turun", FF_TYPE_EVENT, false );
-		SetParamInfo( SCROLL_UP, "Scroll Naik", FF_TYPE_EVENT, false );
-		SetOptionParamInfo( RESOLUTION, "Ukuran", 4, values[ RESOLUTION ] );
+		SetParamInfo( SCROLL, "Scroll Position", FF_TYPE_STANDARD, values[ SCROLL ] );
+		SetParamInfo( SCROLL_DOWN, "Scroll Down", FF_TYPE_EVENT, false );
+		SetParamInfo( SCROLL_UP, "Scroll Up", FF_TYPE_EVENT, false );
+		SetOptionParamInfo( RESOLUTION, "Size", 4, values[ RESOLUTION ] );
 		SetParamElementInfo( RESOLUTION, LANDSCAPE, "1920 x 1080", 0.0f );
 		SetParamElementInfo( RESOLUTION, PORTRAIT, "1080 x 1920", 1.0f );
-		SetParamElementInfo( RESOLUTION, COMPOSITION, "Ikut Komposisi", 2.0f );
+		SetParamElementInfo( RESOLUTION, COMPOSITION, "Match Comp", 2.0f );
 		SetParamElementInfo( RESOLUTION, CUSTOM, "Custom", 3.0f );
-		SetParamInfo( WIDTH, "Lebar Custom", FF_TYPE_INTEGER, values[ WIDTH ] );
+		SetParamInfo( WIDTH, "Custom Width", FF_TYPE_INTEGER, values[ WIDTH ] );
 		SetParamRange( WIDTH, MIN_SIZE, MAX_SIZE );
-		SetParamInfo( HEIGHT, "Tinggi Custom", FF_TYPE_INTEGER, values[ HEIGHT ] );
+		SetParamInfo( HEIGHT, "Custom Height", FF_TYPE_INTEGER, values[ HEIGHT ] );
 		SetParamRange( HEIGHT, MIN_SIZE, MAX_SIZE );
 		SetParamInfo( MUTE, "Mute", FF_TYPE_BOOLEAN, false );
-		SetParamInfo( CURSOR, "Tampil Kursor", FF_TYPE_BOOLEAN, true );
+		SetParamInfo( CURSOR, "Show Cursor", FF_TYPE_BOOLEAN, true );
 		SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
 	}
 
@@ -266,7 +266,7 @@ private:
 		if( page )
 			switch( page->Status( error ) )
 			{
-			case WebPage::LOADING: text = "Memuat..."; break;
+			case WebPage::LOADING: text = "Loading..."; break;
 			case WebPage::FAILED: text = "! " + error; break;
 			default: break;
 			}
@@ -314,7 +314,7 @@ private:
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< WMGZWeb >,
 	"WZ02", "WMGZ_Web",
-	2, 1, 0, 1,
+	2, 1, 0, 2,
 	FF_SOURCE,
-	"Halaman web dari link, bisa dikontrol. Built by WMGZ",
+	"Live web page from a link, with full control. Built by WMGZ",
 	"WMGZ_Web" );

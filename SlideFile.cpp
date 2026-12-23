@@ -199,13 +199,13 @@ public:
 				}
 				catch( ... )
 				{
-					self->Fail( "Memori tidak cukup" );
+					self->Fail( "Out of memory" );
 				}
 			} ).detach();
 		}
 		catch( ... )
 		{
-			Fail( "Gagal dibuka" );
+			Fail( "Open failed" );
 		}
 	}
 
@@ -273,13 +273,13 @@ private:
 		WIN32_FILE_ATTRIBUTE_DATA info = {};
 		if( !GetFileAttributesExW( path.c_str(), GetFileExInfoStandard, &info ) )
 		{
-			problem = "File tidak ada";
+			problem = "File not found";
 			return L"";
 		}
 		const std::wstring folder = DataFolder();
 		if( folder.empty() )
 		{
-			problem = "Folder tidak bisa ditulis";
+			problem = "Can't write folder";
 			return L"";
 		}
 		//FNV-1a dari lokasi, waktu dan ukuran: file yang direvisi otomatis dikonversi ulang
@@ -311,7 +311,7 @@ private:
 		const std::wstring temp = folder + TempName();
 		const std::wstring copy = temp + L"." + extension, output = temp + L".pdf";
 		if( !CopyFileW( path.c_str(), copy.c_str(), TRUE ) )
-			problem = "File tidak bisa dibaca";
+			problem = "Can't read file";
 		else
 		{
 			SetFileAttributesW( copy.c_str(), FILE_ATTRIBUTE_NORMAL );
@@ -320,7 +320,7 @@ private:
 			if( SUCCEEDED( com ) )
 				CoUninitialize();
 			if( problem.empty() && !MoveFileExW( output.c_str(), pdf.c_str(), MOVEFILE_REPLACE_EXISTING ) )
-				problem = "PPT gagal jadi PDF";
+				problem = "PPT convert fail";
 		}
 		DeleteFileW( copy.c_str() );
 		DeleteFileW( output.c_str() );
@@ -343,14 +343,14 @@ private:
 		//dibaca ke memori, jadi flashdisk boleh dicabut dan file boleh ditimpa
 		std::vector< uint8_t > bytes;
 		if( !ReadAll( pdf, bytes ) )
-			return Fail( GetFileAttributesW( pdf.c_str() ) == INVALID_FILE_ATTRIBUTES ? "File tidak ada" : "File tidak bisa dibaca" );
+			return Fail( GetFileAttributesW( pdf.c_str() ) == INVALID_FILE_ATTRIBUTES ? "File not found" : "Can't read file" );
 
 		Pdfium& lib = Pdfium::Instance();
 		FPDF_DOCUMENT document = nullptr;
 		{
 			std::lock_guard< std::mutex > pdfLock( lib.mutex );
 			if( !lib.Load() )
-				return Fail( "Mesin PDF gagal dimuat" );
+				return Fail( "PDF engine error" );
 			document = lib.FPDF_LoadMemDocument64( bytes.data(), bytes.size(), nullptr );
 			const int count = document ? lib.FPDF_GetPageCount( document ) : 0;
 			if( count <= 0 )
@@ -358,7 +358,7 @@ private:
 				const bool locked = !document && lib.FPDF_GetLastError() == FPDF_ERR_PASSWORD;
 				if( document )
 					lib.FPDF_CloseDocument( document );
-				return Fail( locked ? "PDF dikunci password" : "PDF rusak" );
+				return Fail( locked ? "PDF has password" : "PDF damaged" );
 			}
 			std::lock_guard< std::mutex > lock( mutex );
 			pages = count;

@@ -233,7 +233,7 @@ struct Handler : ComObject< I >
 		catch( ... )
 		{
 			const HRESULT hr = winrt::to_hresult();
-			WebLog( "kesalahan di event browser " + Hex( hr ) );
+			WebLog( "browser event error " + Hex( hr ) );
 			return hr;
 		}
 	}
@@ -519,8 +519,8 @@ private:
 		}
 		catch( ... )
 		{
-			WebLog( "thread halaman berhenti " + Hex( winrt::to_hresult() ) );
-			Fail( "Browser gagal" );
+			WebLog( "page thread stopped " + Hex( winrt::to_hresult() ) );
+			Fail( "Browser failed" );
 		}
 		StopBrowser();
 		HWND old;
@@ -601,7 +601,7 @@ private:
 	{
 		lastStart = Clock::now();
 		SetState( LOADING );
-		std::string stage = "loader", text = "Browser gagal";
+		std::string stage = "loader", text = "Browser failed";
 		try
 		{
 			const Loader& loader = Loader::Get();
@@ -612,14 +612,14 @@ private:
 			const std::wstring version = TakeString( found );
 			if( FAILED( hasBrowser ) || version.empty() )
 			{
-				WebLog( "WebView2 Runtime tidak ada " + Hex( hasBrowser ) );
-				SetState( FAILED, "Edge tidak ada" );
+				WebLog( "WebView2 Runtime not found " + Hex( hasBrowser ) );
+				SetState( FAILED, "Edge missing" );
 				return;
 			}
-			WebLog( "mulai, WebView2 " + ToUtf8( version ) );
+			WebLog( "starting, WebView2 " + ToUtf8( version ) );
 
 			stage = "capture";
-			text = "Windows lama";
+			text = "Old Windows";
 			if( !capture::GraphicsCaptureSession::IsSupported() )
 				winrt::throw_hresult( E_NOTIMPL );
 			stage = "composition";
@@ -630,7 +630,7 @@ private:
 			webVisual = compositor.CreateContainerVisual();
 			webVisual.RelativeSizeAdjustment( { 1.0f, 1.0f } );
 			root.Children().InsertAtTop( webVisual );
-			text = "Browser gagal";
+			text = "Browser failed";
 			stage = "direct3d";
 			CreateDevice();
 
@@ -650,7 +650,7 @@ private:
 		catch( ... )
 		{
 			starting = false;
-			WebLog( "gagal di tahap " + stage + " " + Hex( winrt::to_hresult() ) );
+			WebLog( "failed at stage " + stage + " " + Hex( winrt::to_hresult() ) );
 			SetState( FAILED, text );
 		}
 	}
@@ -665,8 +665,8 @@ private:
 		catch( ... )
 		{
 			starting = false;
-			WebLog( std::string( "gagal di tahap " ) + stage + " " + Hex( winrt::to_hresult() ) );
-			SetState( FAILED, "Browser gagal" );
+			WebLog( std::string( "failed at stage " ) + stage + " " + Hex( winrt::to_hresult() ) );
+			SetState( FAILED, "Browser failed" );
 		}
 	}
 
@@ -721,7 +721,7 @@ private:
 		quiet = -1;
 		ApplyMute();
 		StartCapture();
-		WebLog( "browser siap, halaman " + std::to_string( width ) + "x" + std::to_string( height ) );
+		WebLog( "browser ready, page " + std::to_string( width ) + "x" + std::to_string( height ) );
 		Open( current.empty() ? home : current );
 	}
 
@@ -772,7 +772,7 @@ private:
 			[ this ]( ICoreWebView2* sender, ICoreWebView2ProcessFailedEventArgs* args ) {
 				COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
 				args->get_ProcessFailedKind( &kind );
-				WebLog( "proses browser berhenti, jenis " + std::to_string( (int)kind ) );
+				WebLog( "browser process stopped, kind " + std::to_string( (int)kind ) );
 				if( kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED )
 					broken = true;//dimulai ulang dari Tick, di luar event ini
 				else if( kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED )
@@ -793,7 +793,7 @@ private:
 		args->get_IsSuccess( &success );
 		args->get_WebErrorStatus( &status );
 		if( !success )
-			WebLog( "halaman gagal dimuat, kode " + std::to_string( (int)status ) );
+			WebLog( "page failed to load, code " + std::to_string( (int)status ) );
 		switch( success ? COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN : status )
 		{
 		case COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN://termasuk halaman 404, yang tetap punya isi
@@ -801,7 +801,7 @@ private:
 			SetState( READY );
 			break;
 		case COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED:
-			SetState( FAILED, "Cek link/net" );
+			SetState( FAILED, "Check link/net" );
 			break;
 		case COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED:
 		case COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT:
@@ -809,10 +809,10 @@ private:
 		case COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED:
 		case COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET:
 		case COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE:
-			SetState( FAILED, "Tak tersambung" );
+			SetState( FAILED, "Can't connect" );
 			break;
 		default:
-			SetState( FAILED, "Gagal memuat" );
+			SetState( FAILED, "Load failed" );
 		}
 	}
 
@@ -824,8 +824,8 @@ private:
 		const HRESULT hr = view->Navigate( link.empty() ? L"about:blank" : link.c_str() );
 		if( FAILED( hr ) )
 		{
-			WebLog( "link ditolak " + Hex( hr ) );
-			SetState( FAILED, "Link salah" );
+			WebLog( "link rejected " + Hex( hr ) );
+			SetState( FAILED, "Bad link" );
 		}
 	}
 
@@ -892,7 +892,7 @@ private:
 		ApplyMute();
 		if( device && FAILED( device->GetDeviceRemovedReason() ) )
 		{
-			WebLog( "kartu grafis direset" );
+			WebLog( "graphics device was reset" );
 			device = nullptr;
 			broken = true;
 		}
@@ -909,14 +909,14 @@ private:
 			}
 			catch( ... )
 			{
-				WebLog( "capture gagal dimulai ulang " + Hex( winrt::to_hresult() ) );
+				WebLog( "capture restart failed " + Hex( winrt::to_hresult() ) );
 				broken = true;
 			}
 		}
 		if( frames > 0 && !counted && now - firstFrame > std::chrono::seconds( 10 ) )
 		{
 			counted = true;
-			WebLog( "10 detik pertama: " + std::to_string( frames ) + " gambar" );
+			WebLog( "first 10 seconds: " + std::to_string( frames ) + " frames" );
 		}
 	}
 
@@ -954,7 +954,7 @@ private:
 			com_ptr< IDXGIAdapter > adapter;
 			DXGI_ADAPTER_DESC desc = {};
 			if( SUCCEEDED( device.as< IDXGIDevice >()->GetAdapter( adapter.put() ) ) && SUCCEEDED( adapter->GetDesc( &desc ) ) )
-				WebLog( "kartu grafis: " + ToUtf8( desc.Description ) );
+				WebLog( "graphics card: " + ToUtf8( desc.Description ) );
 		}
 		com_ptr< IInspectable > wrapped;
 		check_hresult( CreateDirect3D11DeviceFromDXGIDevice( device.as< IDXGIDevice >().get(), wrapped.put() ) );
@@ -973,7 +973,7 @@ private:
 			}
 			catch( ... )
 			{
-				WebLog( "gambar gagal diambil " + Hex( winrt::to_hresult() ) );
+				WebLog( "frame capture failed " + Hex( winrt::to_hresult() ) );
 				broken = true;
 			}
 		} );
@@ -1068,7 +1068,7 @@ private:
 		if( frames++ == 0 )
 		{
 			firstFrame = Clock::now();
-			WebLog( "gambar pertama diterima" );
+			WebLog( "first frame received" );
 		}
 		Paint();
 	}
@@ -1229,7 +1229,7 @@ private:
 			if( FAILED( hr ) )
 			{
 				if( !chainReported )
-					WebLog( "jendela kontrol tidak bisa menampilkan gambar " + Hex( hr ) );
+					WebLog( "control window cannot show frames " + Hex( hr ) );
 				chainReported = true;
 				return;
 			}
@@ -1448,6 +1448,6 @@ std::shared_ptr< WebPage > WebPage::Create()
 {
 	const auto page = std::make_shared< Page >();
 	if( !page->Start() )
-		page->Fail( "Browser gagal" );
+		page->Fail( "Browser failed" );
 	return page;
 }

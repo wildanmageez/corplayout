@@ -83,6 +83,17 @@ public:
 		SetParamInfo( CLICKER, "Clicker", FF_TYPE_BOOLEAN, false );
 		SetParamInfo( PAIR, "Pasang Clicker", FF_TYPE_EVENT, false );
 		SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
+		//nama asli di atas tidak diubah supaya komposisi lama tetap terbaca. Yang tampil adalah nama ini.
+		SetParamDisplayName( FILE_PATH, fileText, false );
+		SetParamDisplayName( FIRST, "First Slide", false );
+		SetParamDisplayName( FIT, "Size", false );
+		SetParamDisplayName( TRANSITION, "Transition", false );
+		SetParamDisplayName( FADE_TIME, "Fade Time (s)", false );
+		SetParamDisplayName( RED, "Background", false );
+		SetParamDisplayName( GREEN, "Background G", false );
+		SetParamDisplayName( BLUE, "Background B", false );
+		SetParamDisplayName( ALPHA, "Background A", false );
+		SetParamDisplayName( PAIR, pairText, false );
 	}
 
 	~WMGZSlides() override
@@ -393,15 +404,15 @@ private:
 	void ShowStatus()
 	{
 		const Clicker::State state = Clicker::Get().Status();
-		const std::string clicker = Clicker::Get().Failed() ? "! Clicker gagal" : "Clicker";
+		const std::string clicker = Clicker::Get().Failed() ? "! Clicker failed" : "Clicker";
 		if( clicker != clickerText )
 			SetParamDisplayName( CLICKER, clickerText = clicker, true );
-		const std::string pair = state == Clicker::WAITING ? "Pencet clicker.." : state == Clicker::PAIRED ? "Ganti Clicker" : "Pasang Clicker";
+		const std::string pair = state == Clicker::WAITING ? "Press clicker.." : state == Clicker::PAIRED ? "Change Clicker" : "Pair Clicker";
 		if( pair != pairText )
 			SetParamDisplayName( PAIR, pairText = pair, true );
-		std::string file = "File Slide";
+		std::string file = "Slide File";
 		if( pending )
-			file = pending->Status() == SlideFile::CONVERTING ? "Proses PPT " + std::to_string( (int)pending->Seconds() ) + "s" : "Membuka...";
+			file = pending->Status() == SlideFile::CONVERTING ? "PPT to PDF " + std::to_string( (int)pending->Seconds() ) + "s" : "Opening...";
 		else if( !error.empty() )
 			file = "! " + error;
 		if( file != fileText )
@@ -565,7 +576,7 @@ private:
 
 	std::mutex mutex;
 	float values[ NUM_PARAMS ] = { 0, 0, 0, 1.0f, 0, 0, 0, 0, 1.0f, 0.5f, 0, 0, 0, 0, 0, 0, 0 };
-	std::string path, pathText, error, fileText = "File Slide", slideText = "Slide", clickerText = "Clicker", pairText = "Pasang Clicker";
+	std::string path, pathText, error, fileText = "Slide File", slideText = "Slide", clickerText = "Clicker", pairText = "Pair Clicker";
 	uint64_t clickSerial = 0;
 	std::shared_ptr< SlideFile > active, pending;
 	bool restart = false, clear = false;
@@ -588,5 +599,5 @@ static CFFGLPluginInfo PluginInfo(
 	"WZ01", "WMGZ_Slides",
 	2, 1, 1, 1,
 	FF_SOURCE,
-	"PDF dan PowerPoint sebagai slide. Built by WMGZ",
+	"PDF and PowerPoint as slides. Built by WMGZ",
 	"WMGZ_Slides" );

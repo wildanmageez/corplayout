@@ -52,17 +52,19 @@ public:
 		for( unsigned int i = 0; i < (unsigned int)SLOTS; ++i )
 			SetParamElementInfo( SLOT, i, ( "Layer " + std::to_string( i + 1 ) ).c_str(), (float)i );
 		SetOptionParamInfo( AREA, "Bagian yang Dikirim", 3, 0.0f );
-		SetParamElementInfo( AREA, 0, "16:9 di Tengah (clip Fit)", 0.0f );
-		SetParamElementInfo( AREA, 1, "Seluruh Layar", 1.0f );
-		SetParamElementInfo( AREA, 2, "16:9 yang Ditarik (clip Stretch)", 2.0f );
+		SetParamElementInfo( AREA, 0, "16:9 Center (Fit clip)", 0.0f );
+		SetParamElementInfo( AREA, 1, "Full Screen", 1.0f );
+		SetParamElementInfo( AREA, 2, "16:9 Stretched (Stretch clip)", 2.0f );
 		SetParamInfo( HIDE, "Sembunyikan Layer Asli", FF_TYPE_BOOLEAN, true );
 		SetParamInfo( FADE_TIME, "Durasi Transisi (detik)", FF_TYPE_STANDARD, values[ FADE_TIME ] );
 		SetParamRange( FADE_TIME, 0.0f, 10.0f );
 		SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
 
-		SetParamDisplayName( AREA, "Bagian", false );
-		SetParamDisplayName( HIDE, "Sembunyikan", false );
-		SetParamDisplayName( FADE_TIME, "Transisi (s)", false );
+		//nama asli tidak diubah supaya komposisi lama tetap terbaca
+		SetParamDisplayName( SLOT, "Send To", false );
+		SetParamDisplayName( AREA, "Area", false );
+		SetParamDisplayName( HIDE, "Hide Original", false );
+		SetParamDisplayName( FADE_TIME, "Transition (s)", false );
 	}
 
 	FFResult InitGL( const FFGLViewportStruct* vp ) override
@@ -238,5 +240,5 @@ static CFFGLPluginInfo PluginInfo(
 	"CL03", "WMGZ_KirimLayer",
 	2, 1, 1, 3,
 	FF_EFFECT,
-	"Kirim layer ini ke kotak di WMGZ_Layouter. Built by WMGZ",
+	"Sends this layer to a box in WMGZ_Layouter. Built by WMGZ",
 	"WMGZ_Layouter" );

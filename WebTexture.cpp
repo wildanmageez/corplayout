@@ -51,7 +51,7 @@ void WebTexture::Update( WebPage& page )
 				page.UseMemory( true );
 			}
 			if( !reported )
-				WebLog( ok ? "gambar: lewat GPU" : "gambar: lewat memori, interop tidak bisa" );
+				WebLog( ok ? "frames: shared on GPU" : "frames: copied through memory, GPU sharing unavailable" );
 			reported = true;
 		}
 		else if( frame.image )

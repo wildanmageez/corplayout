@@ -1,4 +1,4 @@
-//Plugin "Corp Kirim Layer": mengirim gambar layer atau clip ini ke kotak di Corp Layout.
+//Plugin "WMGZ_KirimLayer": mengirim gambar layer atau clip ini ke kotak di WMGZ_Layouter.
 #include <FFGLSDK.h>
 #include <algorithm>
 #include <chrono>
@@ -235,8 +235,8 @@ private:
 
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< LayerSender >,
-	"CL03", "Corp Kirim Layer",
-	2, 1, 1, 2,
+	"CL03", "WMGZ_KirimLayer",
+	2, 1, 1, 3,
 	FF_EFFECT,
-	"Kirim layer ini ke kotak di Corp Layout. Built by WMGZ",
-	"Corp Layout" );
+	"Kirim layer ini ke kotak di WMGZ_Layouter. Built by WMGZ",
+	"WMGZ_Layouter" );

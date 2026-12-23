@@ -4,7 +4,7 @@
 #include <cstdio>
 using namespace ffglex;
 
-//Dibangun dua kali: CorpLayout.dll (efek) dan CorpLayoutSource.dll (source, seukuran komposisi)
+//Dibangun dua kali: WMGZ_LayouterFX.dll (efek) dan WMGZ_Layouter.dll (source, seukuran komposisi)
 #ifdef CORP_SOURCE
 static const bool IS_SOURCE = true;
 #else
@@ -47,11 +47,11 @@ static const char* const roleNames[] = { "Cam A", "Presentasi", "Cam B" };
 
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< CorpLayout >,
-	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "Corp Layout Src" : "Corp Layout",
-	2, 1, 1, 7,
+	IS_SOURCE ? "CL02" : "CL01", IS_SOURCE ? "WMGZ_Layouter" : "WMGZ_LayouterFX",
+	2, 1, 1, 8,
 	IS_SOURCE ? FF_SOURCE : FF_EFFECT,
 	"Layout livecam dan presentasi untuk event. Built by WMGZ",
-	"Corp Layout" );
+	"WMGZ_Layouter" );
 
 static const char vertexCode[] = R"(#version 410 core
 layout( location = 0 ) in vec4 vPosition;
@@ -344,7 +344,7 @@ void CorpLayout::UpdateSourceNames( bool raiseEvent )
 		else if( source == SOURCE_FILE )
 			names.push_back( "File Foto/Video" );
 		else if( source >= SOURCE_LAYER )
-			names.push_back( "Layer " + std::to_string( source - SOURCE_LAYER + 1 ) + " (Corp Kirim Layer)" );
+			names.push_back( "Layer " + std::to_string( source - SOURCE_LAYER + 1 ) + " (WMGZ_KirimLayer)" );
 		else
 		{
 			const std::string slot = std::string( kinds[ KindOf( source ) ] ) + " " + std::to_string( SlotOf( source ) + 1 );

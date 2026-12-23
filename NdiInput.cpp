@@ -158,7 +158,7 @@ private:
 			}
 			if( !receiver && !wanted.empty() && NdiLoad() )
 			{
-				ndi::RecvCreate settings = { { wanted.c_str(), nullptr }, ndi::COLOR_UYVY_BGRA, ndi::BANDWIDTH_HIGHEST, false, "Corp Layout" };
+				ndi::RecvCreate settings = { { wanted.c_str(), nullptr }, ndi::COLOR_UYVY_BGRA, ndi::BANDWIDTH_HIGHEST, false, "WMGZ_Layouter" };
 				receiver = ndi::recvCreate( &settings );
 				connected = wanted;
 			}

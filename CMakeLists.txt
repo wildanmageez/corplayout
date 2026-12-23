@@ -1,4 +1,4 @@
-cmake_minimum_required( VERSION 3.15 )
+cmake_minimum_required( VERSION 3.18 )
 project( CorpLayout CXX )
 
 # folder checkout resolume/ffgl dan leadedge/Spout2
@@ -34,3 +34,21 @@ foreach( name CorpLayout CorpLayoutSource CorpLayoutKirim )
 	set_target_properties( ${name} PROPERTIES PREFIX "" )
 endforeach()
 target_compile_definitions( CorpLayoutSource PRIVATE CORP_SOURCE )
+
+# WMGZ_Slides: PDF dan PowerPoint. PDFium ditanam di dalam DLL-nya, jadi cukup satu file yang disalin.
+enable_language( RC )
+set( PDFIUM_VERSION 162.0.8230 )
+set( PDFIUM_DIR "${CMAKE_CURRENT_BINARY_DIR}/pdfium-${PDFIUM_VERSION}" )
+if( NOT EXISTS "${PDFIUM_DIR}/runtimes/win-x64/native/pdfium.dll" )
+	file( DOWNLOAD
+		"https://api.nuget.org/v3-flatcontainer/bblanchon.pdfium.win32/${PDFIUM_VERSION}/bblanchon.pdfium.win32.${PDFIUM_VERSION}.nupkg"
+		"${PDFIUM_DIR}.zip"
+		EXPECTED_HASH SHA256=2830b386da622df8cbe96af09ad9b9c30edc6b4e4f58e1d6436fe8f4f8e97694 )
+	file( ARCHIVE_EXTRACT INPUT "${PDFIUM_DIR}.zip" DESTINATION "${PDFIUM_DIR}" )
+endif()
+file( WRITE "${CMAKE_CURRENT_BINARY_DIR}/WMGZSlides.rc" "PDFIUM RCDATA \"${PDFIUM_DIR}/runtimes/win-x64/native/pdfium.dll\"\n" )
+add_library( WMGZ_Slides SHARED WMGZSlides.cpp SlideFile.cpp PowerPoint.cpp "${CMAKE_CURRENT_BINARY_DIR}/WMGZSlides.rc" ${FFGL_SOURCES} )
+target_include_directories( WMGZ_Slides PRIVATE "${FFGL_DIR}/source/lib" "${FFGL_DIR}/deps/glew-2.1.0/include" "${PDFIUM_DIR}/build/native/include/pdfium" )
+target_compile_definitions( WMGZ_Slides PRIVATE GLEW_STATIC PDFIUM_VERSION=L"${PDFIUM_VERSION}" )
+target_link_libraries( WMGZ_Slides PRIVATE "${GLEW_LIB}" opengl32 ole32 oleaut32 shell32 uuid )
+set_target_properties( WMGZ_Slides PROPERTIES PREFIX "" )

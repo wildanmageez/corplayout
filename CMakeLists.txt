@@ -47,10 +47,10 @@ if( NOT EXISTS "${PDFIUM_DIR}/runtimes/win-x64/native/pdfium.dll" )
 	file( ARCHIVE_EXTRACT INPUT "${PDFIUM_DIR}.zip" DESTINATION "${PDFIUM_DIR}" )
 endif()
 file( WRITE "${CMAKE_CURRENT_BINARY_DIR}/WMGZSlides.rc" "PDFIUM RCDATA \"${PDFIUM_DIR}/runtimes/win-x64/native/pdfium.dll\"\n" )
-add_library( WMGZ_Slides SHARED WMGZSlides.cpp SlideFile.cpp PowerPoint.cpp "${CMAKE_CURRENT_BINARY_DIR}/WMGZSlides.rc" ${FFGL_SOURCES} )
+add_library( WMGZ_Slides SHARED WMGZSlides.cpp SlideFile.cpp PowerPoint.cpp Clicker.cpp "${CMAKE_CURRENT_BINARY_DIR}/WMGZSlides.rc" ${FFGL_SOURCES} )
 target_include_directories( WMGZ_Slides PRIVATE "${FFGL_DIR}/source/lib" "${FFGL_DIR}/deps/glew-2.1.0/include" "${PDFIUM_DIR}/build/native/include/pdfium" )
 target_compile_definitions( WMGZ_Slides PRIVATE GLEW_STATIC PDFIUM_VERSION=L"${PDFIUM_VERSION}" )
-target_link_libraries( WMGZ_Slides PRIVATE "${GLEW_LIB}" opengl32 ole32 oleaut32 shell32 uuid )
+target_link_libraries( WMGZ_Slides PRIVATE "${GLEW_LIB}" opengl32 ole32 oleaut32 shell32 user32 uuid )
 set_target_properties( WMGZ_Slides PROPERTIES PREFIX "" )
 
 # WMGZ_Web: halaman web lewat WebView2 (mesin Edge). Loader-nya ditanam di dalam DLL.

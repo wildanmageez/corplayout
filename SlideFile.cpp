@@ -36,8 +36,13 @@ static HMODULE ThisModule()
 	return module;
 }
 
+bool PinModule()
+{
+	return ThisModule() != nullptr;
+}
+
 //%LOCALAPPDATA%\WMGZSlides\, kosong kalau tidak bisa dibuat
-static std::wstring CacheFolder()
+std::wstring DataFolder()
 {
 	wchar_t* base = nullptr;
 	std::wstring folder;
@@ -112,7 +117,7 @@ struct Pdfium
 		const HGLOBAL loaded = found ? LoadResource( ThisModule(), found ) : nullptr;
 		const uint8_t* const bytes = loaded ? (const uint8_t*)LockResource( loaded ) : nullptr;
 		const DWORD size = found ? SizeofResource( ThisModule(), found ) : 0;
-		const std::wstring folder = CacheFolder();
+		const std::wstring folder = DataFolder();
 		if( !bytes || size == 0 || folder.empty() )
 			return false;
 		const std::wstring path = folder + L"pdfium-" PDFIUM_VERSION L".dll";
@@ -271,7 +276,7 @@ private:
 			problem = "File tidak ada";
 			return L"";
 		}
-		const std::wstring folder = CacheFolder();
+		const std::wstring folder = DataFolder();
 		if( folder.empty() )
 		{
 			problem = "Folder tidak bisa ditulis";

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <deque>
 #include <mutex>
+#include "Clicker.h"
 #include "SlideFile.h"
 using namespace ffglex;
 using Clock = std::chrono::steady_clock;
@@ -14,6 +15,7 @@ enum Param : FFUInt32
 	FILE_PATH, NEXT, PREV, SLIDE, FIRST, BLACKOUT, RELOAD,
 	FIT, TRANSITION, FADE_TIME,
 	RED, GREEN, BLUE, ALPHA,
+	CLICKER, PAIR,
 	CREDIT, NUM_PARAMS
 };
 static const float MAX_SLIDE = 999.0f;
@@ -78,6 +80,8 @@ public:
 		SetParamInfo( GREEN, "Latar Hijau", FF_TYPE_GREEN, 0.0f );
 		SetParamInfo( BLUE, "Latar Biru", FF_TYPE_BLUE, 0.0f );
 		SetParamInfo( ALPHA, "Latar Alpha", FF_TYPE_ALPHA, 0.0f );
+		SetParamInfo( CLICKER, "Clicker", FF_TYPE_BOOLEAN, false );
+		SetParamInfo( PAIR, "Pasang Clicker", FF_TYPE_EVENT, false );
 		SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
 	}
 
@@ -114,12 +118,12 @@ public:
 		viewHeight = viewport[ 3 ];
 		const auto now = Clock::now();
 		TakePending();
-		ShowStatus();
-
 		//clip yang tidak tampil tidak dirender, jadi jeda panjang = clip baru saja diklik
 		const float dt = std::chrono::duration< float >( now - lastFrame ).count();
 		const bool resumed = dt > 0.5f;
 		lastFrame = now;
+		ReadClicker( resumed );
+		ShowStatus();
 
 		const GLboolean blend = glIsEnabled( GL_BLEND ), scissor = glIsEnabled( GL_SCISSOR_TEST );
 		glDisable( GL_BLEND );
@@ -216,6 +220,13 @@ public:
 			return FF_SUCCESS;
 		}
 		const bool pressed = value > 0.5f && values[ index ] <= 0.5f && !path.empty();
+		if( index == PAIR && value > 0.5f && values[ index ] <= 0.5f )
+		{
+			Clicker::Get().Start();
+			Clicker::Get().Pair();
+		}
+		if( index == CLICKER && value > 0.5f )
+			Clicker::Get().Start();
 		values[ index ] = value;
 		if( pressed && index == NEXT )
 			SetPage( page + 1, true );
@@ -360,8 +371,34 @@ private:
 			pending->Want( Wanted( *pending, restart ? 0 : page ), viewWidth, viewHeight, fit );
 	}
 
+	//Dipanggil saat render, jadi hanya clip yang sedang tampil yang ikut clicker.
+	void ReadClicker( bool resumed )
+	{
+		const std::vector< Click > clicks = Clicker::Get().Read( clickSerial );
+		//klik saat clip ini belum tampil bukan untuk clip ini
+		if( resumed || values[ CLICKER ] <= 0.5f || path.empty() )
+			return;
+		for( Click click : clicks )
+		{
+			if( click == CLICK_BLACK )
+			{
+				values[ BLACKOUT ] = values[ BLACKOUT ] > 0.5f ? 0.0f : 1.0f;
+				RaiseParamEvent( BLACKOUT, FF_EVENT_FLAG_VALUE );
+			}
+			else
+				SetPage( page + ( click == CLICK_NEXT ? 1 : -1 ), true );
+		}
+	}
+
 	void ShowStatus()
 	{
+		const Clicker::State state = Clicker::Get().Status();
+		const std::string clicker = Clicker::Get().Failed() ? "! Clicker gagal" : "Clicker";
+		if( clicker != clickerText )
+			SetParamDisplayName( CLICKER, clickerText = clicker, true );
+		const std::string pair = state == Clicker::WAITING ? "Pencet clicker.." : state == Clicker::PAIRED ? "Ganti Clicker" : "Pasang Clicker";
+		if( pair != pairText )
+			SetParamDisplayName( PAIR, pairText = pair, true );
 		std::string file = "File Slide";
 		if( pending )
 			file = pending->Status() == SlideFile::CONVERTING ? "Proses PPT " + std::to_string( (int)pending->Seconds() ) + "s" : "Membuka...";
@@ -527,8 +564,9 @@ private:
 	}
 
 	std::mutex mutex;
-	float values[ NUM_PARAMS ] = { 0, 0, 0, 1.0f, 0, 0, 0, 0, 1.0f, 0.5f, 0, 0, 0, 0, 0 };
-	std::string path, pathText, error, fileText = "File Slide", slideText = "Slide";
+	float values[ NUM_PARAMS ] = { 0, 0, 0, 1.0f, 0, 0, 0, 0, 1.0f, 0.5f, 0, 0, 0, 0, 0, 0, 0 };
+	std::string path, pathText, error, fileText = "File Slide", slideText = "Slide", clickerText = "Clicker", pairText = "Pasang Clicker";
+	uint64_t clickSerial = 0;
 	std::shared_ptr< SlideFile > active, pending;
 	bool restart = false, clear = false;
 	int page = 0;
@@ -548,7 +586,7 @@ private:
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< WMGZSlides >,
 	"WZ01", "WMGZ_Slides",
-	2, 1, 1, 0,
+	2, 1, 1, 1,
 	FF_SOURCE,
 	"PDF dan PowerPoint sebagai slide. Built by WMGZ",
 	"WMGZ_Slides" );

@@ -37,6 +37,9 @@ public:
 	virtual std::shared_ptr< const SlideImage > Image( int page ) = 0;//null = belum siap
 };
 
+bool PinModule();//DLL tidak boleh dilepas selama masih ada thread
+std::wstring DataFolder();//tempat simpan plugin di komputer ini, kosong = gagal
+
 //Mengubah PowerPoint jadi PDF. error kosong = berhasil.
 std::string PowerPointToPdf( const std::wstring& source, const std::wstring& pdf );
 //Bagian yang bicara dengan aplikasinya, dipisah supaya bisa dites tanpa PowerPoint.

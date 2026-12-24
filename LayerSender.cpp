@@ -48,23 +48,17 @@ public:
 	{
 		SetMinInputs( 1 );
 		SetMaxInputs( 1 );
-		SetOptionParamInfo( SLOT, "Kirim ke", SLOTS, 0.0f );
+		SetOptionParamInfo( SLOT, "Send To", SLOTS, 0.0f );
 		for( unsigned int i = 0; i < (unsigned int)SLOTS; ++i )
 			SetParamElementInfo( SLOT, i, ( "Layer " + std::to_string( i + 1 ) ).c_str(), (float)i );
-		SetOptionParamInfo( AREA, "Bagian yang Dikirim", 3, 0.0f );
+		SetOptionParamInfo( AREA, "Area", 3, 0.0f );
 		SetParamElementInfo( AREA, 0, "16:9 Center (Fit clip)", 0.0f );
 		SetParamElementInfo( AREA, 1, "Full Screen", 1.0f );
 		SetParamElementInfo( AREA, 2, "16:9 Stretched (Stretch clip)", 2.0f );
-		SetParamInfo( HIDE, "Sembunyikan Layer Asli", FF_TYPE_BOOLEAN, true );
-		SetParamInfo( FADE_TIME, "Durasi Transisi (detik)", FF_TYPE_STANDARD, values[ FADE_TIME ] );
+		SetParamInfo( HIDE, "Hide Original", FF_TYPE_BOOLEAN, true );
+		SetParamInfo( FADE_TIME, "Transition (s)", FF_TYPE_STANDARD, values[ FADE_TIME ] );
 		SetParamRange( FADE_TIME, 0.0f, 10.0f );
 		SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
-
-		//nama asli tidak diubah supaya komposisi lama tetap terbaca
-		SetParamDisplayName( SLOT, "Send To", false );
-		SetParamDisplayName( AREA, "Area", false );
-		SetParamDisplayName( HIDE, "Hide Original", false );
-		SetParamDisplayName( FADE_TIME, "Transition (s)", false );
 	}
 
 	FFResult InitGL( const FFGLViewportStruct* vp ) override

@@ -59,41 +59,30 @@ public:
 		SetMaxInputs( 0 );
 		//Resolume memotong nama parameter jadi 16 huruf. 16 huruf pertama tiap nama harus unik,
 		//kalau tidak Resolume bisa crash saat dibuka.
-		SetFileParamInfo( FILE_PATH, "File Slide", { "pdf", "pptx", "ppt", "ppsx", "pps", "pptm" }, "" );
+		SetFileParamInfo( FILE_PATH, "Slide File", { "pdf", "pptx", "ppt", "ppsx", "pps", "pptm" }, "" );
 		SetParamInfo( NEXT, "Next", FF_TYPE_EVENT, false );
 		SetParamInfo( PREV, "Prev", FF_TYPE_EVENT, false );
 		SetParamInfo( SLIDE, "Slide", FF_TYPE_INTEGER, values[ SLIDE ] );
 		SetParamRange( SLIDE, 1.0f, MAX_SLIDE );
-		SetParamInfo( FIRST, "Slide Pertama", FF_TYPE_EVENT, false );
+		SetParamInfo( FIRST, "First Slide", FF_TYPE_EVENT, false );
 		SetParamInfo( BLACKOUT, "Blackout", FF_TYPE_BOOLEAN, false );
 		SetParamInfo( RELOAD, "Reload", FF_TYPE_EVENT, false );
-		SetOptionParamInfo( FIT, "Ukuran", 3, 0.0f );
+		SetOptionParamInfo( FIT, "Size", 3, 0.0f );
 		SetParamElementInfo( FIT, 0, "Fit", 0.0f );
 		SetParamElementInfo( FIT, 1, "Fill", 1.0f );
 		SetParamElementInfo( FIT, 2, "Stretch", 2.0f );
-		SetOptionParamInfo( TRANSITION, "Transisi", 2, values[ TRANSITION ] );
+		SetOptionParamInfo( TRANSITION, "Transition", 2, values[ TRANSITION ] );
 		SetParamElementInfo( TRANSITION, 0, "Cut", 0.0f );
 		SetParamElementInfo( TRANSITION, 1, "Fade", 1.0f );
-		SetParamInfo( FADE_TIME, "Durasi Fade (s)", FF_TYPE_STANDARD, values[ FADE_TIME ] );
+		SetParamInfo( FADE_TIME, "Fade Time (s)", FF_TYPE_STANDARD, values[ FADE_TIME ] );
 		SetParamRange( FADE_TIME, 0.1f, 5.0f );
-		SetParamInfo( RED, "Latar", FF_TYPE_RED, 0.0f );
-		SetParamInfo( GREEN, "Latar Hijau", FF_TYPE_GREEN, 0.0f );
-		SetParamInfo( BLUE, "Latar Biru", FF_TYPE_BLUE, 0.0f );
-		SetParamInfo( ALPHA, "Latar Alpha", FF_TYPE_ALPHA, 0.0f );
+		SetParamInfo( RED, "Background", FF_TYPE_RED, 0.0f );
+		SetParamInfo( GREEN, "Background G", FF_TYPE_GREEN, 0.0f );
+		SetParamInfo( BLUE, "Background B", FF_TYPE_BLUE, 0.0f );
+		SetParamInfo( ALPHA, "Background A", FF_TYPE_ALPHA, 0.0f );
 		SetParamInfo( CLICKER, "Clicker", FF_TYPE_BOOLEAN, false );
-		SetParamInfo( PAIR, "Pasang Clicker", FF_TYPE_EVENT, false );
+		SetParamInfo( PAIR, "Pair Clicker", FF_TYPE_EVENT, false );
 		SetParamInfo( CREDIT, "Built by WMGZ", FF_TYPE_EVENT, false );
-		//nama asli di atas tidak diubah supaya komposisi lama tetap terbaca. Yang tampil adalah nama ini.
-		SetParamDisplayName( FILE_PATH, fileText, false );
-		SetParamDisplayName( FIRST, "First Slide", false );
-		SetParamDisplayName( FIT, "Size", false );
-		SetParamDisplayName( TRANSITION, "Transition", false );
-		SetParamDisplayName( FADE_TIME, "Fade Time (s)", false );
-		SetParamDisplayName( RED, "Background", false );
-		SetParamDisplayName( GREEN, "Background G", false );
-		SetParamDisplayName( BLUE, "Background B", false );
-		SetParamDisplayName( ALPHA, "Background A", false );
-		SetParamDisplayName( PAIR, pairText, false );
 	}
 
 	~WMGZSlides() override

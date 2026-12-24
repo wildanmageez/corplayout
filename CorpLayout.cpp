@@ -346,7 +346,7 @@ void CorpLayout::UpdateSourceNames( bool raiseEvent )
 		else if( source == SOURCE_FILE )
 			names.push_back( "Photo/Video File" );
 		else if( source >= SOURCE_LAYER )
-			names.push_back( "Layer " + std::to_string( source - SOURCE_LAYER + 1 ) + " (WMGZ_KirimLayer)" );
+			names.push_back( "Layer " + std::to_string( source - SOURCE_LAYER + 1 ) + " (WMGZ_SendLayer)" );
 		else
 		{
 			const std::string slot = std::string( kinds[ KindOf( source ) ] ) + " " + std::to_string( SlotOf( source ) + 1 );

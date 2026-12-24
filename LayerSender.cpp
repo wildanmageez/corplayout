@@ -1,4 +1,4 @@
-//Plugin "WMGZ_KirimLayer": mengirim gambar layer atau clip ini ke kotak di WMGZ_Layouter.
+//Plugin "WMGZ_SendLayer": mengirim gambar layer atau clip ini ke kotak di WMGZ_Layouter.
 #include <FFGLSDK.h>
 #include <algorithm>
 #include <chrono>
@@ -237,7 +237,7 @@ private:
 
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< LayerSender >,
-	"CL03", "WMGZ_KirimLayer",
+	"CL03", "WMGZ_SendLayer",
 	2, 1, 1, 3,
 	FF_EFFECT,
 	"Sends this layer to a box in WMGZ_Layouter. Built by WMGZ",
